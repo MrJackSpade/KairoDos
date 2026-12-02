@@ -24,8 +24,11 @@ internal object DosClickteamLaunch {
         fun open(path: String): InputStream? = read(path)?.inputStream()
     }
 
-    /** A shortcut the installer makes: the file it starts and the arguments it starts it with. */
-    data class Entry(val target: String, val arguments: String)
+    /**
+     * A shortcut the installer makes: the file it starts, the arguments it starts it with, and the
+     * folder it starts in ([folder], the target's own folder when null).
+     */
+    data class Entry(val target: String, val arguments: String, val folder: String? = null)
 
     /**
      * The launch: the [folder] DOSBox runs in (empty for the install folder, else one folder in
@@ -40,20 +43,33 @@ internal object DosClickteamLaunch {
     private val PROGRAMS = listOf(".exe", ".bat", ".cmd", ".com")
     private const val DEPTH = 8
 
-    fun launch(files: Files, entries: List<Entry>): Launch? {
+    /**
+     * [entries]' launch. With [firstIsStandard], the first entry is the setup's main one (a GOG
+     * install's primary play task): the first DOSBox it starts is the standard version (dosbox.conf),
+     * which a game starts unless the player picks another.
+     */
+    fun launch(files: Files, entries: List<Entry>, firstIsStandard: Boolean = false): Launch? {
         val seen = HashSet<Triple<String, String, String>>()
         val runs = LinkedHashSet<Run>()
-        for (entry in entries) runs += follow(files, entry.target, entry.arguments, parent(entry.target), seen, 0)
+        var standard: Run? = null
+        for ((index, entry) in entries.withIndex()) {
+            val folder = entry.folder?.let { checkNotNull(join("", it)) { "The setup starts in a folder outside it: $it" } }
+                ?: parent(entry.target)
+            val followed = follow(files, entry.target, entry.arguments, folder, seen, 0)
+            if (index == 0 && firstIsStandard) standard = followed.firstOrNull()
+            runs += followed
+        }
         if (runs.isEmpty()) return null
         val folders = runs.map { it.folder }.distinct()
         // One launch folder per game: the base drive is laid out for it (DosStagingStorage).
         require(folders.size == 1) { "The setup starts DOSBox in several folders: ${folders.joinToString()}" }
         require('/' !in folders.single()) { "The setup starts DOSBox in a nested folder: ${folders.single()}" }
         val configs = LinkedHashMap<String, String>()
-        for (run in runs) {
+        // The standard version first, so its name is its own and another run's dosbox.conf takes a suffix.
+        for (run in listOfNotNull(standard) + runs.filter { it != standard }) {
             val text = config(files, run)
             if (text in configs.values) continue
-            val name = if (runs.size == 1) "dosbox.conf" else run.configs.last().substringAfterLast('/')
+            val name = if (runs.size == 1 || run == standard) "dosbox.conf" else run.configs.last().substringAfterLast('/')
             configs[unique(configs, name)] = text
         }
         return Launch(folders.single(), configs)

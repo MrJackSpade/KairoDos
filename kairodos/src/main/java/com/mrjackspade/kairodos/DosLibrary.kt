@@ -224,6 +224,7 @@ class DosLibrary(private val context: Context,
                 val files = if (game.external) walker.scan(Uri.parse(game.uri), cancelled, { true }, {}).files
                     else walker.scan(tree ?: error(context.getString(R.string.choose_dos_folder_for_game)),
                         cancelled, { true }, {}).files.filter { game.rootFolder || it.path.startsWith("${game.path}/") }
+                        .let { if (game.rootFolder) it else folderMembers(game.path, it) }
                 require(DosContentHash.documents(context, files, cancelled) == game.contentId) {
                     context.getString(R.string.game_changed_since_scan)
                 }
@@ -270,6 +271,7 @@ class DosLibrary(private val context: Context,
         /** A file game; a CUE sheet's [data] is its track data in order, empty when it is not there. */
         data class Archive(val file: DocumentTreeWalker.FileEntry,
                            val data: List<DocumentTreeWalker.FileEntry> = emptyList()) : ScanWork
+        /** A folder game: [root] is its path in the games folder ("@root" for the games folder itself). */
         data class Folder(val tree: Uri, val root: String,
                           val members: List<DocumentTreeWalker.FileEntry>) : ScanWork
         /** A Collection Chamber installer: its [program] and its [parts] (`.D01` on), in order. */
@@ -287,6 +289,9 @@ class DosLibrary(private val context: Context,
         // Installers, with their parts, are games of their own; the rest of the folder is laid out as before.
         val installerWork = installers(source.files, cancelled)
         val claimed = installerWork.flatMap { listOf(it.program) + it.parts }.mapTo(HashSet()) { it.path }
+        // GOG installs, wherever they are, are folder games of their own with everything in them.
+        val gogWork = gogInstalls(tree, source.files.filter { it.path !in claimed })
+        gogWork.flatMap { it.members }.mapTo(claimed) { it.path }
         val all = source.files.filter { it.path !in claimed }
         val rootFiles = all.filter { !it.path.contains('/') }
         val containsArchives = all.any { extension(it.path) in archiveExtensions }
@@ -308,7 +313,7 @@ class DosLibrary(private val context: Context,
                  (!containsArchives || !item.path.contains('/')))) &&
                 (!item.path.contains('/') || item.path.substringBefore('/') !in folderGroups)
         }
-        val work = ArrayList<ScanWork>(installerWork)
+        val work = ArrayList<ScanWork>(installerWork + gogWork)
         val byPath = all.associateBy { it.path.lowercase(Locale.ROOT) }
         work.addAll(archives.map { item ->
             ScanWork.Archive(item, if (discs.isDescriptor(item.path)) trackData(item, byPath) else emptyList())
@@ -347,6 +352,16 @@ class DosLibrary(private val context: Context,
         installerProbes.save()
         return found
     }
+
+    /**
+     * The GOG installs among [files]: each folder holding a file named as GOG's manifest
+     * ([DosGogInstall]), with every file in it. Nothing is read here: the manifest is read when the
+     * game starts (MainActivity.startGame).
+     */
+    private fun gogInstalls(tree: Uri, files: List<DocumentTreeWalker.FileEntry>): List<ScanWork.Folder> =
+        DosGogInstall.installFolders(files.map { it.path }).map { folder ->
+            ScanWork.Folder(tree, folder.ifEmpty { "@root" }, files.filter { folder.isEmpty() || it.path.startsWith("$folder/") })
+        }
 
     private fun installerFingerprint(work: ScanWork.Installer) =
         (listOf(work.program) + work.parts).joinToString(":") { "${it.size}:${it.modified}" }
@@ -566,9 +581,20 @@ class DosLibrary(private val context: Context,
         else work.root
 
     private fun folderUri(work: ScanWork.Folder): Uri = if (work.root == "@root") work.tree else {
-        val child = childId(work.tree, DocumentsContract.getTreeDocumentId(work.tree),
-            work.root, true) ?: error(context.getString(R.string.game_folder_moved))
+        // A GOG install may be in a folder of its own: each step is looked up.
+        val child = work.root.split('/').fold(DocumentsContract.getTreeDocumentId(work.tree)) { parent, name ->
+            childId(work.tree, parent, name, true) ?: error(context.getString(R.string.game_folder_moved))
+        }
         DocumentsContract.buildDocumentUriUsingTree(work.tree, child)
+    }
+
+    /**
+     * A folder game's files as its content ID reads them: from the folder holding it, so a game in a
+     * folder of its own (a GOG install, `GOG/Arena`) has the ID it has at the top of the games folder.
+     */
+    private fun folderMembers(path: String, files: List<DocumentTreeWalker.FileEntry>): List<DocumentTreeWalker.FileEntry> {
+        val parent = path.substringBeforeLast('/', "")
+        return if (parent.isEmpty()) files else files.map { it.copy(path = it.path.removePrefix("$parent/")) }
     }
 
     private fun inspectFolder(work: ScanWork.Folder,
@@ -578,7 +604,8 @@ class DosLibrary(private val context: Context,
         val old = scan.prior[id]
         val contentId = knownContent(old, fingerprint, "sha256-dos-manifest-v1:") ?: run {
             scan.hashStarted(folderDisplay(work))
-            DosContentHash.documents(context, work.members, scan.cancelled)
+            DosContentHash.documents(context, if (work.root == "@root") work.members else folderMembers(work.root, work.members),
+                scan.cancelled)
         }
         return listOf(Game(id, folderUri(work).toString(), folderDisplay(work), true,
             work.root == "@root", fingerprint, contentId, catalogId = catalogId(scan, id, contentId)))
@@ -723,7 +750,8 @@ class DosLibrary(private val context: Context,
                 if (game.rootFolder) true
                 else it.path.startsWith("${game.path}/")
             }
-            require(DosContentHash.documents(context, files, cancelled) == game.contentId) {
+            require(DosContentHash.documents(context, if (game.rootFolder) files else folderMembers(game.path, files),
+                    cancelled) == game.contentId) {
                 context.getString(R.string.game_changed_since_scan)
             }
             val pending = File.createTempFile("dos-", ".zip.part", cache)

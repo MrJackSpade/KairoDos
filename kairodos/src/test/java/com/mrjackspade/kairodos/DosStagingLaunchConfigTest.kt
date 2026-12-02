@@ -130,4 +130,36 @@ class DosStagingLaunchConfigTest {
         assertEquals(listOf("[autoexec]", "@echo off", "mount C <Creature>", "mount C <overlay/Creature> -t overlay", "C:",
             "imgmount D <Creature/cd/CRSHOCK_1.cue> -t cdrom", "c:", "CRSHOCK.EXE", "exit"), autoexec)
     }
+
+    /** The Elder Scrolls: Arena's GOG launch (DosGogInstallTest): its DOSBox runs in DOSBOX and names the game "..". */
+    private val gogArena = "[autoexec]\n# Lines in this section will be run at startup.\n@ECHO OFF\nmount c \"..\"\n" +
+        "mount C \"..\\cloud_saves\" -t overlay\nmount d \"..\" -t cdrom\nc:\n@SET ARENADATA=C:\n@d:\n@ACD -Ssbpdig.adv\nexit\n"
+
+    @Test fun aGogInstallMountsTheGameFromItsDosboxFolderAndItsCdAsWell() {
+        file("ACD.EXE")
+        file("DOSBOX/dosbox.exe")
+        file("cloud_saves/STATES.64", "GOG's save")
+        val lines = resolved(compose(DosLaunch("DOSBOX", mapOf("dosbox.conf" to gogArena), false)))
+        val autoexec = lines.subList(lines.indexOf("[autoexec]"), lines.indexOfFirst { it.startsWith("[sdl]") })
+        // GOG's own overlay is not mounted: the game's overlay is where it writes, and starts with GOG's files.
+        assertEquals(listOf("[autoexec]", "@echo off", "mount C <>", "mount C <overlay/> -t overlay", "C:",
+            "# Lines in this section will be run at startup.", "@ECHO OFF", "mount d <> -t cdrom",
+            "c:", "@SET ARENADATA=C:", "@d:", "@ACD -Ssbpdig.adv", "exit"), autoexec)
+        assertEquals("GOG's save", File(overlay, "STATES.64").readText())
+    }
+
+    @Test fun aGogOverlayNeverReplacesWhatTheGameWroteSince() {
+        file("DOSBOX/dosbox.exe")
+        file("cloud_saves/STATES.64", "GOG's save")
+        File(overlay, "SAVEGAME.00").apply { parentFile!!.mkdirs(); writeText("played in KairoDos") }
+        compose(DosLaunch("DOSBOX", mapOf("dosbox.conf" to gogArena), false))
+        assertEquals(listOf("SAVEGAME.00"), overlay.list()!!.toList())
+    }
+
+    @Test fun aPathOutOfTheGamesDriveIsRefused() {
+        file("DOSBOX/dosbox.exe")
+        val config = "[autoexec]\nmount c \"..\"\nmount d \"..\\..\\..\" -t cdrom\n"
+        val failure = runCatching { compose(DosLaunch("DOSBOX", mapOf("dosbox.conf" to config), false)) }.exceptionOrNull()
+        assertEquals("Unsafe DOS archive path", failure?.message)
+    }
 }

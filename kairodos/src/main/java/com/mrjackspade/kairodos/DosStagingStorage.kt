@@ -357,6 +357,29 @@ internal object DosStagingStorage {
         return result
     }
 
+    /**
+     * [relative] from [folder], a folder of a game's [drive], as [path] finds it, where `..` steps out
+     * of a folder but never out of the drive: a configuration names the game's folders from the folder
+     * its DOSBox runs in (a GOG install's from its DOSBOX folder, the game itself as "..").
+     */
+    fun path(drive: File, folder: File, relative: String): File {
+        val normalized = relative.replace('\\', '/').trimEnd('/')
+        require(!normalized.startsWith('/') && '\u0000' !in normalized && ':' !in normalized) { "Unsafe DOS archive path" }
+        val top = drive.canonicalPath
+        fun inside(file: File) = file.canonicalPath.let { it == top || it.startsWith(top + File.separator) }
+        require(inside(folder)) { "Unsafe DOS archive path" }
+        var result = folder
+        for (segment in normalized.split('/')) {
+            result = when (segment) {
+                "", "." -> result
+                ".." -> result.parentFile!!.also { require(inside(it)) { "Unsafe DOS archive path" } }
+                else -> result.listFiles()?.firstOrNull { it.name.equals(segment, true) } ?: File(result, segment)
+            }
+        }
+        require(inside(result)) { "Unsafe DOS archive path" }
+        return result
+    }
+
     private fun extract(text: (UiText) -> String, archive: File, root: File, cancelled: AtomicBoolean,
                         progress: (String) -> Unit, skipMods: Boolean = false) {
         DosZip.open(archive).use { zip ->

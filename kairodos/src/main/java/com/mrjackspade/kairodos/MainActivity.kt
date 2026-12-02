@@ -829,18 +829,37 @@ class MainActivity : MachineActivity<DosLibrary.Game>() {
             installed = entry to playable
         }
         val record = catalog.resolve(playable)
-        val launch = record.launch
-        val configName = startConfig(playable)
-        val player = playerName(playable)
-        check(target != DosLaunchTarget.Normal || !DosLaunchConfig.needsPlayer(launch) || player != null) {
-            getString(R.string.player_name_empty)
-        }
+        val catalogLaunch = record.launch
         val saveDir = saveDir(playable)
         require(saveDir.isDirectory || saveDir.mkdirs()) { "Could not create game save folder" }
         // Each mounted game drive writes to its own overlay. Folder sessions are stored after the run.
         val overlays = LinkedHashMap<File, File>()
         val sessions = ArrayList<File>()
         fun overlayFor(dir: File, owner: DosLibrary.Game) = beginOverlay(dir, owner.key).also { sessions += dir }
+        progress(getString(FrontendR.string.kairo_launch_starting, "DOSBox Staging"))
+        val drive = if (playable.blank) {
+            // A new game's C: is empty: its base holds nothing, and everything the session writes is in its overlay.
+            val base = File(saveDir, "staging/blank")
+            require(base.isDirectory || base.mkdirs()) { "Could not create the game's drive" }
+            // Marked, so a session the app never saw end (stopped, updated) is saved later (recoverNewGames).
+            File(saveDir, NEW_GAME).writeText(playable.path)
+            DosStagingStorage.Drive(base, null, overlayFor(saveDir, playable)).also {
+                blankSession = BlankSession(playable, saveDir, it.overlay)
+            }
+        } else DosStagingStorage.prepare({ text(it) }, dosLibrary.prepare(playable, selected, cancelled), saveDir,
+            playable.contentId!!, overlayFor(saveDir, playable), cancelled, catalogLaunch?.folder,
+            { conflicts -> chooseEditedFiles(playable, conflicts) }, progress)
+        // With no configuration from the catalog, the game starts as its own files say: a GOG install's
+        // manifest, read from the drive now. The player's own launch values stay over it.
+        val launch = if (!catalogLaunch?.configs.isNullOrEmpty() || playable.blank) catalogLaunch
+            else DosGogInstall.launch(drive.directory)?.let { own ->
+                DosLaunch(own.folder, own.configs, catalogLaunch?.exception ?: false)
+            } ?: catalogLaunch
+        val configName = DosLaunchConfig.startName(launch, pickedVersion(playable))
+        val player = playerName(playable)
+        check(target != DosLaunchTarget.Normal || !DosLaunchConfig.needsPlayer(launch) || player != null) {
+            getString(R.string.player_name_empty)
+        }
         val dependencies = (if (target == DosLaunchTarget.Prompt) emptySet() else
             DosLaunchConfig.requiredFolders(launch, configName))
             .associateWith { folder ->
@@ -857,19 +876,6 @@ class MainActivity : MachineActivity<DosLibrary.Game>() {
                     it.isDirectory && it.name.equals(folder, true)
                 } ?: stored.directory
             }
-        progress(getString(FrontendR.string.kairo_launch_starting, "DOSBox Staging"))
-        val drive = if (playable.blank) {
-            // A new game's C: is empty: its base holds nothing, and everything the session writes is in its overlay.
-            val base = File(saveDir, "staging/blank")
-            require(base.isDirectory || base.mkdirs()) { "Could not create the game's drive" }
-            // Marked, so a session the app never saw end (stopped, updated) is saved later (recoverNewGames).
-            File(saveDir, NEW_GAME).writeText(playable.path)
-            DosStagingStorage.Drive(base, null, overlayFor(saveDir, playable)).also {
-                blankSession = BlankSession(playable, saveDir, it.overlay)
-            }
-        } else DosStagingStorage.prepare({ text(it) }, dosLibrary.prepare(playable, selected, cancelled), saveDir,
-            playable.contentId!!, overlayFor(saveDir, playable), cancelled, launch?.folder,
-            { conflicts -> chooseEditedFiles(playable, conflicts) }, progress)
         overlays[drive.directory] = drive.overlay
         sessionDirs = sessions
         // The game's own drives (Game settings › Machine), in the Disks page's order: A:, B:, D:.

@@ -185,8 +185,10 @@ internal object DosStagingLaunchConfig {
             // Any other relative path is from the folder the game's DOSBox ran in, its launch folder:
             // a Collection Chamber setup mounts "HDD" and "CD\GAME.CUE" beside its configuration.
             // eXoDOS configurations name only the paths above.
+            // A GOG install's DOSBox runs in its DOSBOX folder and names the game "..".
             if (normalized.isNotEmpty() && !normalized.startsWith('/') && !Regex("^[A-Za-z]:").containsMatchIn(normalized))
-                return DosStagingStorage.path(gameRoot, normalized.removePrefix("./")).absolutePath
+                return (if (normalized.split('/').contains("..")) DosStagingStorage.path(drive.directory, gameRoot, normalized)
+                    else DosStagingStorage.path(gameRoot, normalized.removePrefix("./"))).absolutePath
             return path
         }
         val layers = overlays.map { (base, layer) -> base.canonicalFile to layer }
@@ -210,6 +212,20 @@ internal object DosStagingLaunchConfig {
             if (type != null && type !in setOf("dir", "floppy")) return null // CD-ROM folders are read-only.
             require(layer.isDirectory || layer.mkdirs()) { "Could not create the game's save folder" }
             return "mount $letter ${operand(layer.absolutePath)} -t overlay" + options.replace(Regex("(?i)\\s*-t\\s+\\S+"), "")
+        }
+        // A configuration's own overlay [source] over the drive mounted at [root]: its files start that drive's
+        // overlay, as they are what the game saw there. Only an overlay holding nothing yet starts with them,
+        // so what the game wrote since is never replaced.
+        fun seedOverlay(source: File, root: String) {
+            val layer = layerOf(root) ?: return
+            // An overlay folder the game does not have holds nothing: its DOSBox mounts none.
+            if (!source.isDirectory || layer.list().orEmpty().isNotEmpty()) return
+            source.walkTopDown().filter { it.isFile }.forEach { file ->
+                val copy = File(layer, file.relativeTo(source).path)
+                require(copy.parentFile!!.isDirectory || copy.parentFile!!.mkdirs()) { "Could not create the game's save folder" }
+                file.copyTo(copy)
+                copy.setLastModified(file.lastModified())
+            }
         }
         // Disk images are written in place, so the game uses its overlay's copy of each one.
         fun writableImage(path: String): String {
@@ -275,7 +291,13 @@ internal object DosStagingLaunchConfig {
                 val trimmed = line.trim()
                 // The content drive's mount went in above. A later C: stays: a game's menu switches
                 // to its CD (D:) and back to C: before starting the next program.
-                if (mountC.matches(trimmed)) continue
+                if (mountC.matches(trimmed)) {
+                    // The configuration's own overlay over C: (a GOG install's cloud_saves) is where its DOSBox
+                    // keeps what the game writes. The game's overlay takes its place, so it starts with those files.
+                    mount.matchEntire(line)?.takeIf { Regex("(?i)-t\\s+overlay\\b").containsMatchIn(it.groupValues[5]) }
+                        ?.let { seedOverlay(File(nativePath(it.groupValues[4].trim('"'))), initialRoot) }
+                    continue
+                }
                 val mounted = mount.matchEntire(line)
                 if (mounted != null) {
                     val originalPath = mounted.groupValues[4].trim('"')
