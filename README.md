@@ -40,7 +40,7 @@
 - [Screenshots](#screenshots)
 - [Quick start](#quick-start)
 - [Supported game formats](#supported-game-formats)
-- [eXoDOS archives](#exodos-archives)
+- [Installers: eXoDOS, The Collection Chamber, GOG](#installers-exodos-the-collection-chamber-gog)
 - [Saves](#saves)
 - [Managing your library](#managing-your-library)
 - [Controls](#controls)
@@ -81,6 +81,7 @@ Games and proprietary operating system files are not included. Your original fil
 | Type | Formats |
 | --- | --- |
 | Archives | ZIP, DOSZ |
+| Installers | eXoDOS game ZIPs, The Collection Chamber installers, GOG offline installers ([see below](#installers-exodos-the-collection-chamber-gog)) |
 | Folders and programs | Extracted game folders, standalone EXE/COM/BAT programs |
 | Disc and disk images | ISO/CUE, IMG/IMA |
 
@@ -90,15 +91,25 @@ Coming from DOSBox Pure: CHD discs mount as the disc image they were made from; 
 
 ARM64 dynamic recompilation is used for default and auto CPU profiles in both real and protected mode. Games configured for interpreter or prefetch CPU compatibility keep those settings.
 
-## eXoDOS archives
+## Installers: eXoDOS, The Collection Chamber, GOG
 
-An eXoDOS game ZIP is detected automatically and appears with ` - Installer` after its name.
+KairoDos recognizes games downloaded from three sources and installs them for you. Put the download in your game folder as it came; it appears in your library with ` - Installer` after its name.
 
-1. Launch it once. KairoDos creates and verifies an installed copy beside it in your game folder.
-2. The installed copy appears under the game's normal title.
-3. When you finish playing, KairoDos offers to remove the installer. You can keep it.
+| Source | What to put in your game folder |
+| --- | --- |
+| [eXoDOS](https://www.retro-exo.com/exodos.html) | The game's ZIP |
+| [The Collection Chamber](https://collectionchamber.blogspot.com/) | The installer EXE, with its `.D01`, `.D02`… files beside it |
+| [GOG](https://www.gog.com/) | The offline installer (`setup_….exe`), with its `-1.bin`, `-2.bin`… files beside it if it has any |
 
-If an external frontend shares only that one ZIP, the installed copy is kept in private app storage instead. Some eXoDOS launchers depend on companion programs or features of other emulators and may need manual setup.
+1. Launch the installer once. KairoDos installs the game itself, with nothing to click through: the installer never runs.
+2. The installed game is saved beside the installer in your game folder and appears in your library as a game of its own. It starts the way its installer set it up.
+3. When you finish playing, KairoDos offers to remove the installer and its extra files. You can keep it.
+
+- **GOG.** The game is installed in your device's language when the installer offers it, and the installed copy is named after the game. A GOG game you already installed on a PC works too: copy its installation folder into your game folder. Only GOG's DOS games run; its Windows games are not supported.
+- **Other programs.** Only these installers are offered for installation. Any other EXE is listed as a program to run.
+- **Other frontends.** If a frontend shares only the one file, the installed copy is kept in private app storage instead. An installer that comes in several files must be in your game folder.
+
+Some eXoDOS launchers depend on companion programs or features of other emulators and may need manual setup.
 
 ## Saves
 
