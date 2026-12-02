@@ -43,6 +43,18 @@ internal object DosGogInstall {
     }
 
     /**
+     * The game's name, from the texts of an install's [manifests] (in path order): the game's own
+     * manifest's (its product is the root product), else the first that names one; null when none does.
+     * Text that is not JSON fails.
+     */
+    fun name(manifests: List<String>): String? {
+        val read = manifests.map { JSONObject(it.removePrefix("﻿")) }
+        fun named(json: JSONObject) = json.optString("name").trim().takeIf { it.isNotEmpty() }
+        fun isGame(json: JSONObject) = json.optString("gameId").let { id -> id == json.optString("rootGameId").ifEmpty { id } }
+        return read.firstOrNull { isGame(it) && named(it) != null }?.let(::named) ?: read.firstNotNullOfOrNull(::named)
+    }
+
+    /**
      * The install folders among [paths] (files relative to the games folder, forward slashes): each
      * folder holding a file with a manifest's name; "" is the games folder itself. A folder inside
      * another install belongs to that install, so only the outermost are given.

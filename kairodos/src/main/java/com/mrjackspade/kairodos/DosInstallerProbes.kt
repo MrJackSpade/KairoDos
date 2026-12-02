@@ -7,8 +7,8 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Whether each program a scan asked about is a Collection Chamber installer (DosClickteam), kept
- * by its path with its size and time, so a later scan reads only programs that are new or changed.
+ * Which installer each program a scan asked about is ([DosSetupKind], or none), kept by its path
+ * with its size and time, so a later scan reads only programs that are new or changed.
  */
 internal class DosInstallerProbes(private val file: File) {
     private val known: MutableMap<String, String> by lazy { load() }
@@ -16,19 +16,19 @@ internal class DosInstallerProbes(private val file: File) {
     private var changed = false
 
     /**
-     * Whether [program] is an installer, from [probe] unless it is known at its size and time.
-     * A probe that fails is not kept, so the next scan asks again.
+     * The installer [program] is, from [probe] unless it is known at its size and time; null for
+     * none. A probe that fails is not kept, so the next scan asks again.
      */
-    @Synchronized fun isInstaller(program: DocumentTreeWalker.FileEntry, probe: () -> Boolean): Boolean {
+    @Synchronized fun kind(program: DocumentTreeWalker.FileEntry, probe: () -> DosSetupKind?): DosSetupKind? {
         val stamp = "${program.size}:${program.modified}"
         known[program.path]?.let { kept ->
             if (kept.substringBeforeLast(':') == stamp) {
                 asked[program.path] = kept
-                return kept.endsWith(":1")
+                return kept.substringAfterLast(':').takeIf { it != NONE }?.let(DosSetupKind::valueOf)
             }
         }
         val result = probe()
-        asked[program.path] = "$stamp:${if (result) 1 else 0}"
+        asked[program.path] = "$stamp:${result?.name ?: NONE}"
         changed = true
         return result
     }
@@ -55,5 +55,9 @@ internal class DosInstallerProbes(private val file: File) {
         if (!atomic.baseFile.isFile) return HashMap()
         val json = JSONObject(String(atomic.readFully(), Charsets.UTF_8))
         return json.keys().asSequence().associateWithTo(HashMap()) { json.getString(it) }
+    }
+
+    private companion object {
+        const val NONE = "-"
     }
 }

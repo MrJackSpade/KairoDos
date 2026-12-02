@@ -64,26 +64,30 @@ class DosLibrary(private val context: Context,
         /** The game picked from a collection; never cached, a launch picks it. */
         override val member: String? = null,
         /** A new game on an empty C: drive (MainActivity.startBlankGame), not in the games folder until it holds a file. */
-        val blank: Boolean = false
+        val blank: Boolean = false,
+        /** The game's name as its own files give it (a GOG setup's manifest), shown in place of its file's. */
+        val ownName: String? = null
     ) : LibraryItem {
         override val zipEntry: String? = null
         // Rows, search and comparisons read the name constantly; it is derived once.
         override val displayName: String by lazy {
             path.substringAfterLast('/').let {
                 val stem = if (folder) it else archiveStem(it)
-                if (installer && !isInstalledArchive(it)) "$stem - Installer"
-                else stem.replace(installedSuffix, "")
+                if (installer && !isInstalledArchive(it)) "${ownName ?: stem} - Installer"
+                else ownName ?: stem.replace(installedSuffix, "")
             }
         }
+        // The name has no extension to drop: a dot in it is the game's ("Dr. Sulfur's Night Lab").
+        override val nameTitle: String get() = displayName
         val title: String get() = displayName
         override val playable: Boolean get() = contentId != null && error == null
         override val mediaLabel: UiText get() = UiText.res(R.string.dos_game)
     }
 
-    private val storeCache = VersionedLibraryCache(File(context.filesDir, "dos-library-v2.bin"), 4,
+    private val storeCache = VersionedLibraryCache(File(context.filesDir, "dos-library-v2.bin"), 5,
         64 * 1024 * 1024, 50_000, ::writeCacheRecord, ::readCacheRecord,
         VersionedLibraryCache.Legacy(File(context.filesDir, "dos-library-v1.json"), 2, "games",
-            ::decodeLegacyEntry), mapOf(3 to ::readCacheRecordV3))
+            ::decodeLegacyEntry), mapOf(3 to ::readCacheRecordV3, 4 to ::readCacheRecordV4))
     private val walker = DocumentTreeWalker(context)
     /** The games folder's listings, so a launch lists only the folders that changed (ScanDepth). */
     private val folderListings = FolderListings(File(context.filesDir, "folder-listings-v1.json"))
@@ -102,8 +106,10 @@ class DosLibrary(private val context: Context,
         filesRecords.put(contentIds, DosFilesRecords.record(launch))
         filesChanged()
     }
-    /** Which programs of the folder are Collection Chamber installers, by path, size and time (planScan). */
-    private val installerProbes = DosInstallerProbes(File(context.filesDir, "installer-probes-v1.json"))
+    /** Which installer each program of the folder is, by path, size and time (planScan). */
+    private val installerProbes = DosInstallerProbes(File(context.filesDir, "installer-probes-v2.json"))
+        // v1 kept only whether a program was a Collection Chamber installer, from before GOG setups were found.
+        .also { File(context.filesDir, "installer-probes-v1.json").delete() }
     // The Disks page's drives (prepareMedia), beside the game's own prepared copy: kept, as other
     // apps keep a disk's working copy, so a disk keeps what a game writes to it.
     private val mediaCache = File(context.filesDir, "dos-media")
@@ -138,21 +144,22 @@ class DosLibrary(private val context: Context,
         val inspection = if (type in archiveExtensions) {
             DosContentHash.inspectZipDocument(context, file.uri, cancelled, sevenZ = type == "7z")
         } else null
-        // A Collection Chamber installer granted alone: its parts, if it has any, are not readable here.
-        val clickteam = type == "exe" && DosClickteam.isInstaller(context, file.uri)
-        val contentId = inspection?.contentId ?: if (clickteam)
-            DosClickteam.open(context, file.name, file.uri, emptyList()).use(DosClickteam::contentId)
-            else hashSource(source, cancelled)
-        val installer = clickteam || inspection?.exodosSource == true &&
+        // An installer granted alone: its parts, if it has any, are not readable here.
+        val setup = if (type == "exe") DosSetupKind.probe(context, file.name, file.uri) else null
+        val inspected = setup?.inspect(context, file.name, file.uri, emptyList())
+        val contentId = inspection?.contentId ?: inspected?.contentId ?: hashSource(source, cancelled)
+        val installer = setup != null || inspection?.exodosSource == true &&
             !isInstalledArchive(file.name)
-        // What a Collection Chamber installer installed keeps the installer's catalog record.
+        // What an installer installed keeps the installer's catalog record.
         val installed = DosClickteam.installed(inspection?.comment)
         if (installed != null && !filesRecords.has(contentId))
             keepFilesRecord(listOf(installed.installer, contentId), DosClickteam.launch(context, file.uri, installed))
+        val gog = DosGogSetup.installed(inspection?.comment)
+        val installedFrom = installed?.installer ?: gog?.installer
         // Keyed by its path relative to the library folder, or its URI where it has none (Kairo#56).
         return Game(file.key, file.uri.toString(), file.name,
             false, false, "${file.size}:${file.modified}", contentId, null, installer, true,
-            catalogId = installed?.installer ?: contentId)
+            catalogId = installedFrom ?: contentId, ownName = inspected?.gameName ?: gog?.name)
     }
 
     /** A new game [name] on an empty C: drive, which [saveBlank] writes to the games folder as `<name>.zip`. */
@@ -274,9 +281,12 @@ class DosLibrary(private val context: Context,
         /** A folder game: [root] is its path in the games folder ("@root" for the games folder itself). */
         data class Folder(val tree: Uri, val root: String,
                           val members: List<DocumentTreeWalker.FileEntry>) : ScanWork
-        /** A Collection Chamber installer: its [program] and its [parts] (`.D01` on), in order. */
+        /**
+         * An installer of [kind]: its [program] and its [parts] in order (DosSetupKind.parts). A
+         * program whose probe failed has no [kind]: its inspection probes it again, to fail with why.
+         */
         data class Installer(val program: DocumentTreeWalker.FileEntry,
-                             val parts: List<DocumentTreeWalker.FileEntry>) : ScanWork
+                             val parts: List<DocumentTreeWalker.FileEntry>, val kind: DosSetupKind?) : ScanWork
     }
 
     fun scan(tree: Uri, depth: ScanDepth, cancelled: AtomicBoolean,
@@ -329,9 +339,9 @@ class DosLibrary(private val context: Context,
     }
 
     /**
-     * The Collection Chamber installers among [files], with their parts beside them. Every
-     * program's bytes decide, a few small reads ([installerProbes] keeps the answer, so a later
-     * scan reads only new or changed programs): a folder may hold several installers.
+     * The installers among [files] (DosSetupKind), with their parts beside them. Every program's
+     * bytes decide, read from its headers ([installerProbes] keeps the answer, so a later scan
+     * reads only new or changed programs): a folder may hold several installers.
      */
     private fun installers(files: List<DocumentTreeWalker.FileEntry>, cancelled: AtomicBoolean): List<ScanWork.Installer> {
         val found = ArrayList<ScanWork.Installer>()
@@ -339,14 +349,14 @@ class DosLibrary(private val context: Context,
             val siblings = members.associateBy { it.path.substringAfterLast('/').lowercase(Locale.ROOT) }
             for (program in members) {
                 if (extension(program.path) != "exe") continue
-                val parts = DosClickteam.parts(program.path.substringAfterLast('/'), siblings)
+                val name = program.path.substringAfterLast('/')
                 require(!cancelled.get()) { "Cancelled" }
                 // A program that cannot be read is listed as an installer, whose inspection then
                 // fails with why, on its own entry; it is not kept, so the next scan reads it again.
-                val installer = runCatching {
-                    installerProbes.isInstaller(program) { DosClickteam.isInstaller(context, program.uri) }
-                }.getOrElse { true }
-                if (installer) found += ScanWork.Installer(program, parts)
+                val probed = runCatching { installerProbes.kind(program) { DosSetupKind.probe(context, name, program.uri) } }
+                if (probed.isFailure) { found += ScanWork.Installer(program, emptyList(), null); continue }
+                val kind = probed.getOrThrow() ?: continue
+                found += ScanWork.Installer(program, kind.parts(name, siblings).map { it.second }, kind)
             }
         }
         installerProbes.save()
@@ -369,14 +379,17 @@ class DosLibrary(private val context: Context,
     /** An installer, named by its file list; one missing a part its files need fails with that part's name. */
     private fun inspectInstaller(work: ScanWork.Installer, scan: LibraryScanPipeline.ScanContext<Game>): List<Game> {
         val item = work.program
+        val name = item.path.substringAfterLast('/')
+        // A program the scan could not probe: probed again here, so its failure is its entry's error.
+        val kind = work.kind ?: DosSetupKind.probe(context, name, item.uri) ?: return emptyList()
         val fingerprint = installerFingerprint(work)
-        val contentId = knownContent(scan.prior[item.path], fingerprint, DosClickteam.PREFIX) ?: run {
+        val old = scan.prior[item.path]
+        val inspection = knownContent(old, fingerprint, kind.prefix)?.let { DosSetupKind.Inspection(it, old!!.ownName) } ?: run {
             scan.hashStarted(item.path)
-            DosClickteam.open(context, item.path.substringAfterLast('/'), item.uri, work.parts.map { it.uri })
-                .use(DosClickteam::contentId)
+            kind.inspect(context, name, item.uri, work.parts.map { it.path.substringAfterLast('/').lowercase(Locale.ROOT) to it.uri })
         }
-        return listOf(Game(item.path, item.uri.toString(), item.path, false, false, fingerprint, contentId, null,
-            installer = true, catalogId = catalogId(scan, item.path, contentId)))
+        return listOf(Game(item.path, item.uri.toString(), item.path, false, false, fingerprint, inspection.contentId, null,
+            installer = true, catalogId = catalogId(scan, item.path, inspection.contentId), ownName = inspection.gameName))
     }
 
     private fun describe(work: ScanWork): String = when (work) {
@@ -418,8 +431,10 @@ class DosLibrary(private val context: Context,
             !isInstalledArchive(item.path.substringAfterLast('/'))
         // What a Collection Chamber installer installed: it keeps the installer's catalog record.
         var installedFrom: String? = null
+        // The game's name an installed GOG setup's comment records; kept with the content ID.
+        var ownName: String? = null
         val contentId = knownContent(old, fingerprint, if (extension(item.path) in archiveExtensions)
-                "sha256-dos-manifest-v1:" else "sha256-dos-file-v1:") ?: run {
+                "sha256-dos-manifest-v1:" else "sha256-dos-file-v1:")?.also { ownName = old!!.ownName } ?: run {
             scan.hashStarted(item.path)
             if (extension(item.path) in archiveExtensions) {
                 val inspection = DosContentHash.inspectZipDocument(
@@ -431,12 +446,14 @@ class DosLibrary(private val context: Context,
                     if (!filesRecords.has(inspection.contentId))
                         keepFilesRecord(listOf(installed.installer, inspection.contentId), DosClickteam.launch(context, item.uri, installed))
                 }
+                // What a GOG setup installed: its launch is its own manifest's, read as it starts.
+                DosGogSetup.installed(inspection.comment)?.let { installedFrom = it.installer; ownName = it.name }
                 inspection.contentId
             } else hashSource(item, scan.cancelled)
         }
         return listOf(Game(id, item.uri.toString(), item.path, false, false,
             fingerprint, contentId, null, installer,
-            catalogId = scan.earlier[id]?.catalogId ?: installedFrom ?: contentId))
+            catalogId = scan.earlier[id]?.catalogId ?: installedFrom ?: contentId, ownName = ownName))
     }
 
     /** A CUE sheet, named by its track data's content; an error entry when the data is not beside it. */
@@ -880,10 +897,15 @@ class DosLibrary(private val context: Context,
         writeText(game.id); writeText(game.uri); writeText(game.path)
         writeBoolean(game.folder); writeBoolean(game.rootFolder); writeText(game.fingerprint)
         writeOptionalText(game.contentId); writeOptionalText(game.error); writeBoolean(game.installer)
-        writeOptionalText(game.catalogId)
+        writeOptionalText(game.catalogId); writeOptionalText(game.ownName)
     }
 
     private fun readCacheRecord(input: java.io.DataInputStream) = with(input) {
+        Game(readText(), readText(), readText(), readBoolean(), readBoolean(), readText(),
+            readOptionalText(), readOptionalText(), readBoolean(), catalogId = readOptionalText(), ownName = readOptionalText())
+    }
+    /** Version 4 kept no names: only GOG setups, which version 5 brought, have them. */
+    private fun readCacheRecordV4(input: java.io.DataInputStream) = with(input) {
         Game(readText(), readText(), readText(), readBoolean(), readBoolean(), readText(),
             readOptionalText(), readOptionalText(), readBoolean(), catalogId = readOptionalText())
     }

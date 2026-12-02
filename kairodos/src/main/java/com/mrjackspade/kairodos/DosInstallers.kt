@@ -12,9 +12,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The library's installers, each made into the game it installs on its first launch: an eXoDOS
- * source archive (its files copied to ` - Installed.zip`) or a Collection Chamber installer
- * (DosClickteam: what it installs written to ` - Installed.zip`). The installed archive is an
- * ordinary game of the folder; it keeps the installer's catalog record.
+ * source archive (its files copied to ` - Installed.zip`) or an installer program (DosSetupKind:
+ * a Collection Chamber installer or a GOG setup, what it installs written to a ZIP, [installedName]).
+ * The installed archive is an ordinary game of the folder; it keeps the installer's catalog record.
  */
 internal class DosInstallers(private val context: Context, private val documents: DosDocuments, private val cache: File,
                              /** Keeps the launch an installer's files declare, under the installer's and its archive's IDs. */
@@ -26,7 +26,8 @@ internal class DosInstallers(private val context: Context, private val documents
     fun install(game: DosLibrary.Game, tree: Uri, cancelled: AtomicBoolean, progress: (String) -> Unit): DosLibrary.Game {
         require(game.installer && !game.folder && game.playable) { "Not an installer" }
         progress(context.getString(R.string.preparing_installer))
-        return if (DosClickteam.isInstallerId(game.contentId)) installClickteam(game, tree, cancelled, progress)
+        val kind = DosSetupKind.of(game.contentId)
+        return if (kind != null) installSetup(game, kind, tree, cancelled, progress)
             else installExodos(game, tree, cancelled, progress)
     }
 
@@ -36,14 +37,15 @@ internal class DosInstallers(private val context: Context, private val documents
         return writeInstalled(game, tree, source, game.contentId!!, cancelled, progress)
     }
 
-    /** What a Collection Chamber installer installs, as a ZIP beside it. */
-    private fun installClickteam(game: DosLibrary.Game, tree: Uri, cancelled: AtomicBoolean, progress: (String) -> Unit): DosLibrary.Game {
+    /** What an installer program of [kind] installs, as a ZIP beside it. */
+    private fun installSetup(game: DosLibrary.Game, kind: DosSetupKind, tree: Uri, cancelled: AtomicBoolean,
+                             progress: (String) -> Unit): DosLibrary.Game {
         val parentId = documents.parentOf(tree, game.path, R.string.installer_folder_moved)
         val name = game.path.substringAfterLast('/')
-        val parts = DosClickteam.parts(name, documents.files(tree, parentId)).map { it.second }
+        val parts = kind.parts(name, documents.files(tree, parentId)).map { (key, file) -> key to file.second }
         val unpacked = File.createTempFile("dos-install-", ".zip.part", cache)
         try {
-            val launch = unpack(game, name, parts, unpacked, cancelled, progress)
+            val launch = unpack(game, kind, name, parts, unpacked, cancelled, progress)
             val contentId = DosContentHash.zip({ context.text(it) }, unpacked, cancelled)
             keepLaunch(listOf(game.contentId!!, contentId), launch)
             return writeInstalled(game, tree, unpacked, contentId, cancelled, progress)
@@ -51,29 +53,30 @@ internal class DosInstallers(private val context: Context, private val documents
     }
 
     /**
-     * The installer [game] (its program [name] and [parts]) unpacked to the ZIP [target], which
-     * records the installer and its shortcuts as its comment; it must be the installer the scan
-     * saw. Returns the launch its shortcuts declare (DosClickteamLaunch), or null.
+     * The installer [game] (its program [name] and [parts]) unpacked to the ZIP [target], whose
+     * comment records the installer; it must be the installer the scan saw. Returns the launch to
+     * keep apart from its files (DosSetupKind.unpack), or null.
      */
-    private fun unpack(game: DosLibrary.Game, name: String, parts: List<Uri>, target: File, cancelled: AtomicBoolean,
-                       progress: (String) -> Unit): DosClickteamLaunch.Launch? =
-        DosClickteam.open(context, name, Uri.parse(game.uri), parts).use { installer ->
-            require(DosClickteam.contentId(installer) == game.contentId) { context.getString(R.string.game_changed_since_scan) }
-            val entries = DosClickteam.entries(installer)
-            val launch = DosClickteamLaunch.launch(DosClickteam.files(installer), entries)
-            DosClickteam.writeZip(installer, target, DosClickteam.comment(DosClickteam.Installed(game.contentId!!, entries)), cancelled) { percent ->
-                progress(context.getString(R.string.installing_unpacked, percent.toInt()))
-            }
-            launch
+    private fun unpack(game: DosLibrary.Game, kind: DosSetupKind, name: String, parts: List<Pair<String, Uri>>, target: File,
+                       cancelled: AtomicBoolean, progress: (String) -> Unit): DosClickteamLaunch.Launch? =
+        kind.unpack(context, name, Uri.parse(game.uri), parts, game.contentId!!, game.ownName, target, cancelled) { percent ->
+            progress(context.getString(R.string.installing_unpacked, percent.toInt()))
         }
 
     /**
-     * Writes [source], the installed archive whose content ID is [contentId], to `<installer> - Installed.zip`
-     * beside [game], or checks the one already there is it. [source] stays as the game's prepared copy.
+     * The installed archive's file name for the installer [game]: the game's own name where its files
+     * give one (a GOG setup's manifest, DosGogSetup.archiveName), else `<installer> - Installed.zip`.
+     */
+    private fun installedName(game: DosLibrary.Game) = game.ownName?.let(DosGogSetup::archiveName)
+        ?: (game.path.substringAfterLast('/').substringBeforeLast('.') + " - Installed.zip")
+
+    /**
+     * Writes [source], the installed archive whose content ID is [contentId], to [installedName] beside
+     * [game], or checks the one already there is it. [source] stays as the game's prepared copy.
      */
     private fun writeInstalled(game: DosLibrary.Game, tree: Uri, source: File, contentId: String, cancelled: AtomicBoolean,
                                progress: (String) -> Unit): DosLibrary.Game {
-        val installedName = game.path.substringAfterLast('/').substringBeforeLast('.') + " - Installed.zip"
+        val installedName = installedName(game)
         val parentPath = game.path.substringBeforeLast('/', "")
         val parentId = documents.parentOf(tree, game.path, R.string.installer_folder_moved)
         val path = if (parentPath.isEmpty()) installedName else "$parentPath/$installedName"
@@ -98,7 +101,7 @@ internal class DosInstallers(private val context: Context, private val documents
             if (!staged.isFile) source.renameTo(staged)
             // The scan's fingerprint, so the next scan reuses this verified content ID.
             return DosLibrary.Game(path, uri.toString(), path, false, false,
-                documents.fingerprint(uri), contentId, null, false, catalogId = game.catalogId)
+                documents.fingerprint(uri), contentId, null, false, catalogId = game.catalogId, ownName = game.ownName)
         } catch (failure: Exception) {
             if (existing == null) runCatching {
                 DocumentsContract.deleteDocument(context.contentResolver, uri)
@@ -113,20 +116,20 @@ internal class DosInstallers(private val context: Context, private val documents
         progress(context.getString(R.string.preparing_installer))
         val folder = File(context.filesDir, "installed-dos").apply { mkdirs() }
         val installed = File(folder, "${sha256("external:${game.contentId}")}.zip")
-        val clickteam = DosClickteam.isInstallerId(game.contentId)
+        val kind = DosSetupKind.of(game.contentId)
         val contentId = if (installed.isFile) {
             DosContentHash.zip({ context.text(it) }, installed, cancelled).also { found ->
                 // An eXoDOS installed copy is the source's files; an installer's was checked as it was written.
-                require(clickteam || found == game.contentId) { context.getString(R.string.installed_changed) }
+                require(kind != null || found == game.contentId) { context.getString(R.string.installed_changed) }
             }
         } else {
             val pending = File.createTempFile("dos-install-", ".part", folder)
             try {
-                val launch = if (clickteam) {
+                val launch = if (kind != null) {
                     // A frontend grants the program alone: an installer in parts cannot be read.
-                    unpack(game, game.path.substringAfterLast('/'), emptyList(), pending, cancelled, progress)
+                    unpack(game, kind, game.path.substringAfterLast('/'), emptyList(), pending, cancelled, progress)
                 } else null
-                if (!clickteam) prepare(game, null, cancelled).inputStream().use { input ->
+                if (kind == null) prepare(game, null, cancelled).inputStream().use { input ->
                     pending.outputStream().use { output ->
                         val buffer = ByteArray(65536)
                         while (true) {
@@ -138,16 +141,16 @@ internal class DosInstallers(private val context: Context, private val documents
                     }
                 }
                 val written = DosContentHash.zip({ context.text(it) }, pending, cancelled)
-                require(clickteam || written == game.contentId) { context.getString(R.string.installed_verification_failed) }
+                require(kind != null || written == game.contentId) { context.getString(R.string.installed_verification_failed) }
                 keepLaunch(listOf(game.contentId!!, written), launch)
                 require(pending.renameTo(installed)) { "Could not save installed game" }
                 written
             } finally { pending.delete() }
         }
-        val name = game.path.substringBeforeLast('.') + " - Installed.zip"
         // Outside the library folder, its key is its own file's URI.
         val uri = Uri.fromFile(installed).toString()
-        return DosLibrary.Game(uri, uri, name, false, false, "", contentId, null, false, true, game.catalogId)
+        return DosLibrary.Game(uri, uri, installedName(game), false, false, "", contentId, null, false, true, game.catalogId,
+            ownName = game.ownName)
     }
 
     /**
@@ -156,16 +159,16 @@ internal class DosInstallers(private val context: Context, private val documents
      */
     fun deleteInstaller(game: DosLibrary.Game, installed: DosLibrary.Game, tree: Uri) {
         require(game.installer) { "Not an installer" }
-        val clickteam = DosClickteam.isInstallerId(game.contentId)
+        val kind = DosSetupKind.of(game.contentId)
         require(!installed.installer && installed.catalogId == game.catalogId &&
-            (clickteam || installed.contentId == game.contentId)) {
+            (kind != null || installed.contentId == game.contentId)) {
             context.getString(R.string.installed_unavailable)
         }
         val check = DosContentHash.zipDocument(context, Uri.parse(installed.uri), AtomicBoolean(false))
         require(check == installed.contentId) { context.getString(R.string.installed_unverified) }
-        val parts = if (!clickteam) emptyList() else {
+        val parts = if (kind == null) emptyList() else {
             val parentId = documents.parentOf(tree, game.path, R.string.installer_folder_moved)
-            DosClickteam.parts(game.path.substringAfterLast('/'), documents.files(tree, parentId)).map { it.second }
+            kind.parts(game.path.substringAfterLast('/'), documents.files(tree, parentId)).map { it.second.second }
         }
         for (uri in listOf(Uri.parse(game.uri)) + parts) require(DocumentsContract.deleteDocument(context.contentResolver, uri)) {
             context.getString(R.string.installer_remove_refused)

@@ -26,19 +26,11 @@ internal object DosClickteam {
     /** An installer's content ID: the SHA-256 of its file list (every file's path, sizes, checksum and place). */
     const val PREFIX = "sha256-dos-clickteam-v1:"
 
-    fun isInstallerId(contentId: String?) = contentId?.startsWith(PREFIX) == true
-
     /** Whether the program at [uri] is an installer; any other program, or a file that is not one, is not. */
     fun isInstaller(context: Context, uri: Uri): Boolean =
         (context.contentResolver.openFileDescriptor(uri, "r") ?: error("Unable to open $uri")).use { document ->
             FileInputStream(document.fileDescriptor).channel.use(ClickteamInstaller::isInstaller)
         }
-
-    /** The parts an installer's program [name] has among [siblings] (names in its folder), in order: `.D01` on, while they run on. */
-    fun <T> parts(name: String, siblings: Map<String, T>): List<T> =
-        generateSequence(1) { it + 1 }.takeWhile { it <= 99 }
-            .map { siblings[ClickteamInstaller.partName(name, it).lowercase(java.util.Locale.ROOT)] }
-            .takeWhile { it != null }.map { it!! }.toList()
 
     /**
      * Opens the installer whose program is at [program] with its [parts] in order. A part its files
