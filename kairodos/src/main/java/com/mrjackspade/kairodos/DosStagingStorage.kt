@@ -31,6 +31,8 @@ internal object DosStagingStorage {
     fun legacyContentId(saveDir: File): String = File(saveDir, "staging/drive-v1.txt").readText()
 
     /**
+     * The drive for [archive], the game's files; [contentId] names those files as they are now
+     * (DosLibrary.Game.filesStamp): the base is extracted again when it differs from the drive's.
      * [edited] receives the saved files that a change to the game's source also changed, as
      * paths relative to the drive, and returns those whose edited source copy replaces the saved
      * one. It may wait for the user; it throws to cancel. [text] puts what the player reads in
@@ -58,9 +60,7 @@ internal object DosStagingStorage {
             return Drive(base, media(base, archive), overlay)
         }
         if (legacy.isDirectory) {
-            require(File(staging, "drive-v1.txt").readText() == contentId) {
-                text(UiText.res(R.string.source_changed_before_conversion))
-            }
+            // Against the game's files as they are now: whatever the old drive holds that they do not is kept as saved.
             convert(text, archive, legacy, staging, overlay, contentId, cancelled, gameFolder, progress)
             return Drive(base, media(base, archive), overlay)
         }

@@ -218,9 +218,7 @@
     <!-- EN: Installed game archive failed verification -->
     <string name="installed_verification_failed">Verifizierung des installierten Spielarchivs fehlgeschlagen</string>
     <!-- EN: An installed archive with this name already exists and differs -->
-    <string name="installed_name_taken">Ein installiertes Archiv mit diesem Namen existiert bereits und weicht ab</string>
     <!-- EN: Installed game archive changed -->
-    <string name="installed_changed">Installiertes Spielarchiv geändert</string>
     <!-- EN: Installed game is not available -->
     <string name="installed_unavailable">Installiertes Spiel ist nicht verfügbar</string>
     <!-- EN: Installed game could not be verified -->
@@ -232,9 +230,7 @@
     <!-- EN: The document provider could not delete the game -->
     <string name="game_delete_refused">Der Dokumentanbieter konnte das Spiel nicht löschen</string>
     <!-- EN: Game changed since it was scanned; use Recheck all files in Manage library -->
-    <string name="game_changed_since_scan">Das Spiel hat sich seit dem Scan geändert; verwenden Sie „Alle Dateien neu prüfen“ unter „Bibliothek verwalten“</string>
     <!-- EN: Game changed while preparing; use Recheck all files in Manage library -->
-    <string name="game_changed_while_preparing">Das Spiel hat sich bei der Vorbereitung geändert; verwenden Sie „Alle Dateien neu prüfen“ unter „Bibliothek verwalten“</string>
     <!-- EN: Game changed while copying -->
     <string name="game_changed_while_copying">Das Spiel hat sich beim Kopieren geändert</string>
     <!-- EN: Game changed while hashing -->
@@ -264,7 +260,6 @@
     <!-- EN: This game\'s source changed -->
     <string name="source_changed">Die Quelle dieses Spiels hat sich geändert</string>
     <!-- EN: This game\'s source changed before its saved files were converted. They were preserved; restore the game\'s original files to convert them. -->
-    <string name="source_changed_before_conversion">Die Quelle dieses Spiels hat sich geändert, bevor seine gespeicherten Dateien konvertiert wurden. Sie wurden aufbewahrt; stellen Sie die Originaldateien des Spiels wieder her, um sie zu konvertieren.</string>
     <!-- EN: This game has saved files from another copy of it. Its existing writable game files were preserved. -->
     <string name="saves_from_another_copy">Dieses Spiel hat gespeicherte Dateien aus einer anderen Kopie. Seine vorhandenen beschreibbaren Spieldateien wurden aufbewahrt.</string>
     <!-- EN: Several legacy game saves were found. They were preserved; the import needs a save selection. -->

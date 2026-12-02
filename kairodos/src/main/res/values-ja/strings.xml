@@ -218,9 +218,7 @@
     <!-- EN: Installed game archive failed verification -->
     <string name="installed_verification_failed">インストール済みのゲームアーカイブの検証に失敗しました</string>
     <!-- EN: An installed archive with this name already exists and differs -->
-    <string name="installed_name_taken">同じ名前の異なるインストール済みアーカイブがすでに存在します</string>
     <!-- EN: Installed game archive changed -->
-    <string name="installed_changed">インストール済みのゲームアーカイブが変更されました</string>
     <!-- EN: Installed game is not available -->
     <string name="installed_unavailable">インストール済みのゲームを利用できません</string>
     <!-- EN: Installed game could not be verified -->
@@ -232,9 +230,7 @@
     <!-- EN: The document provider could not delete the game -->
     <string name="game_delete_refused">ドキュメントプロバイダがゲームを削除できませんでした</string>
     <!-- EN: Game changed since it was scanned; use Recheck all files in Manage library -->
-    <string name="game_changed_since_scan">スキャン後にゲームが変更されました。「ライブラリの管理」で「すべてのファイルを再チェック」を使用してください</string>
     <!-- EN: Game changed while preparing; use Recheck all files in Manage library -->
-    <string name="game_changed_while_preparing">準備中にゲームが変更されました。「ライブラリの管理」で「すべてのファイルを再チェック」を使用してください</string>
     <!-- EN: Game changed while copying -->
     <string name="game_changed_while_copying">コピー中にゲームが変更されました</string>
     <!-- EN: Game changed while hashing -->
@@ -264,7 +260,6 @@
     <!-- EN: This game\'s source changed -->
     <string name="source_changed">このゲームのソースが変更されました</string>
     <!-- EN: This game\'s source changed before its saved files were converted. They were preserved; restore the game\'s original files to convert them. -->
-    <string name="source_changed_before_conversion">セーブファイルの変換前にこのゲームのソースが変更されました。セーブファイルは保持されています。変換するにはゲームの元のファイルを戻してください。</string>
     <!-- EN: This game has saved files from another copy of it. Its existing writable game files were preserved. -->
     <string name="saves_from_another_copy">このゲームには別のコピーのセーブファイルがあります。既存の書き込み可能なゲームファイルは保持されました。</string>
     <!-- EN: Several legacy game saves were found. They were preserved; the import needs a save selection. -->

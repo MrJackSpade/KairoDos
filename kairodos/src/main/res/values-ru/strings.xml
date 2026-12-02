@@ -218,9 +218,7 @@
     <!-- EN: Installed game archive failed verification -->
     <string name="installed_verification_failed">Архив установленной игры не прошел проверку</string>
     <!-- EN: An installed archive with this name already exists and differs -->
-    <string name="installed_name_taken">Установленный архив с таким именем уже существует и отличается</string>
     <!-- EN: Installed game archive changed -->
-    <string name="installed_changed">Архив установленной игры изменился</string>
     <!-- EN: Installed game is not available -->
     <string name="installed_unavailable">Установленная игра недоступна</string>
     <!-- EN: Installed game could not be verified -->
@@ -232,9 +230,7 @@
     <!-- EN: The document provider could not delete the game -->
     <string name="game_delete_refused">Поставщику документов не удалось удалить игру</string>
     <!-- EN: Game changed since it was scanned; use Recheck all files in Manage library -->
-    <string name="game_changed_since_scan">Игра изменилась после сканирования; используйте «Перепроверить все файлы» в разделе «Управление библиотекой»</string>
     <!-- EN: Game changed while preparing; use Recheck all files in Manage library -->
-    <string name="game_changed_while_preparing">Игра изменилась во время подготовки; используйте «Перепроверить все файлы» в разделе «Управление библиотекой»</string>
     <!-- EN: Game changed while copying -->
     <string name="game_changed_while_copying">Игра изменилась во время копирования</string>
     <!-- EN: Game changed while hashing -->
@@ -264,7 +260,6 @@
     <!-- EN: This game\'s source changed -->
     <string name="source_changed">Источник этой игры изменился</string>
     <!-- EN: This game\'s source changed before its saved files were converted. They were preserved; restore the game\'s original files to convert them. -->
-    <string name="source_changed_before_conversion">Источник этой игры изменился до преобразования ее файлов сохранений. Они сохранены; восстановите исходные файлы игры, чтобы преобразовать их.</string>
     <!-- EN: This game has saved files from another copy of it. Its existing writable game files were preserved. -->
     <string name="saves_from_another_copy">У этой игры есть файлы сохранений из другой ее копии. Существующие изменяемые файлы игры сохранены.</string>
     <!-- EN: Several legacy game saves were found. They were preserved; the import needs a save selection. -->

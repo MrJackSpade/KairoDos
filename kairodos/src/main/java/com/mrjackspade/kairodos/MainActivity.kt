@@ -846,8 +846,9 @@ class MainActivity : MachineActivity<DosLibrary.Game>() {
             DosStagingStorage.Drive(base, null, overlayFor(saveDir, playable)).also {
                 blankSession = BlankSession(playable, saveDir, it.overlay)
             }
+        // The base is the game's files as they are now: made again when they change, the overlay kept.
         } else DosStagingStorage.prepare({ text(it) }, dosLibrary.prepare(playable, selected, cancelled), saveDir,
-            playable.contentId!!, overlayFor(saveDir, playable), cancelled, catalogLaunch?.folder,
+            playable.filesStamp, overlayFor(saveDir, playable), cancelled, catalogLaunch?.folder,
             { conflicts -> chooseEditedFiles(playable, conflicts) }, progress)
         // With no configuration from the catalog, the game starts as its own files say: a GOG install's
         // manifest, read from the drive now. The player's own launch values stay over it.
@@ -868,7 +869,7 @@ class MainActivity : MachineActivity<DosLibrary.Game>() {
                     ?: error(getString(R.string.dependency_missing, folder))
                 val dependencyFile = dosLibrary.prepare(dependency, selected, cancelled)
                 val dependencyDir = saveDir(dependency)
-                val stored = DosStagingStorage.prepare({ text(it) }, dependencyFile, dependencyDir, dependency.contentId!!,
+                val stored = DosStagingStorage.prepare({ text(it) }, dependencyFile, dependencyDir, dependency.filesStamp,
                     overlayFor(dependencyDir, dependency), cancelled, folder,
                     { conflicts -> chooseEditedFiles(dependency, conflicts) })
                 overlays[stored.directory] = stored.overlay

@@ -218,9 +218,7 @@
     <!-- EN: Installed game archive failed verification -->
     <string name="installed_verification_failed">Verifikasi arsip game yang terinstal gagal</string>
     <!-- EN: An installed archive with this name already exists and differs -->
-    <string name="installed_name_taken">Arsip terinstal dengan nama ini sudah ada dan berbeda</string>
     <!-- EN: Installed game archive changed -->
-    <string name="installed_changed">Arsip game yang terinstal berubah</string>
     <!-- EN: Installed game is not available -->
     <string name="installed_unavailable">Game yang terinstal tidak tersedia</string>
     <!-- EN: Installed game could not be verified -->
@@ -232,9 +230,7 @@
     <!-- EN: The document provider could not delete the game -->
     <string name="game_delete_refused">Penyedia dokumen tidak dapat menghapus game</string>
     <!-- EN: Game changed since it was scanned; use Recheck all files in Manage library -->
-    <string name="game_changed_since_scan">Game berubah sejak dipindai; gunakan Periksa ulang semua file di Kelola pustaka</string>
     <!-- EN: Game changed while preparing; use Recheck all files in Manage library -->
-    <string name="game_changed_while_preparing">Game berubah saat disiapkan; gunakan Periksa ulang semua file di Kelola pustaka</string>
     <!-- EN: Game changed while copying -->
     <string name="game_changed_while_copying">Game berubah saat disalin</string>
     <!-- EN: Game changed while hashing -->
@@ -264,7 +260,6 @@
     <!-- EN: This game\'s source changed -->
     <string name="source_changed">Sumber game ini berubah</string>
     <!-- EN: This game\'s source changed before its saved files were converted. They were preserved; restore the game\'s original files to convert them. -->
-    <string name="source_changed_before_conversion">Sumber game ini berubah sebelum file simpanannya dikonversi. File tersebut dipertahankan; pulihkan file asli game untuk mengonversinya.</string>
     <!-- EN: This game has saved files from another copy of it. Its existing writable game files were preserved. -->
     <string name="saves_from_another_copy">Game ini memiliki file simpanan dari salinan lain. File game yang dapat ditulisi yang sudah ada dipertahankan.</string>
     <!-- EN: Several legacy game saves were found. They were preserved; the import needs a save selection. -->

@@ -66,8 +66,17 @@ class DosLibrary(private val context: Context,
         /** A new game on an empty C: drive (MainActivity.startBlankGame), not in the games folder until it holds a file. */
         val blank: Boolean = false,
         /** The game's name as its own files give it (a GOG setup's manifest), shown in place of its file's. */
-        val ownName: String? = null
+        val ownName: String? = null,
+        /**
+         * The fingerprint its files had when its content ID was read, once they have changed since; null
+         * while they are those files. The ID stays the one the game was imported with (its catalog
+         * record); a change to its files changes only what it plays ([filesStamp]).
+         */
+        val idFingerprint: String? = null
     ) : LibraryItem {
+        /** What its files are now, for its drive (DosStagingStorage): its content ID while unchanged, else their fingerprint. */
+        val filesStamp: String get() = if (idFingerprint == null) contentId!! else "dos-files-v1:$fingerprint"
+
         override val zipEntry: String? = null
         // Rows, search and comparisons read the name constantly; it is derived once.
         override val displayName: String by lazy {
@@ -84,10 +93,10 @@ class DosLibrary(private val context: Context,
         override val mediaLabel: UiText get() = UiText.res(R.string.dos_game)
     }
 
-    private val storeCache = VersionedLibraryCache(File(context.filesDir, "dos-library-v2.bin"), 5,
+    private val storeCache = VersionedLibraryCache(File(context.filesDir, "dos-library-v2.bin"), 6,
         64 * 1024 * 1024, 50_000, ::writeCacheRecord, ::readCacheRecord,
         VersionedLibraryCache.Legacy(File(context.filesDir, "dos-library-v1.json"), 2, "games",
-            ::decodeLegacyEntry), mapOf(3 to ::readCacheRecordV3, 4 to ::readCacheRecordV4))
+            ::decodeLegacyEntry), mapOf(3 to ::readCacheRecordV3, 4 to ::readCacheRecordV4, 5 to ::readCacheRecordV5))
     private val walker = DocumentTreeWalker(context)
     /** The games folder's listings, so a launch lists only the folders that changed (ScanDepth). */
     private val folderListings = FolderListings(File(context.filesDir, "folder-listings-v1.json"))
@@ -98,7 +107,8 @@ class DosLibrary(private val context: Context,
     }
     private val cache = File(context.cacheDir, "dos-archives").apply { mkdirs() }
     private val documents = DosDocuments(context)
-    private val installers = DosInstallers(context, documents, cache, ::keepFilesRecord) { game, tree, cancelled -> prepare(game, tree, cancelled) }
+    private val installers = DosInstallers(context, documents, cache, ::keepFilesRecord,
+        { game, tree, cancelled -> prepare(game, tree, cancelled) }, ::stage)
 
     /** Keeps [launch], what a game's files declare, under each of [contentIds]. */
     private fun keepFilesRecord(contentIds: Collection<String>, launch: DosClickteamLaunch.Launch?) {
@@ -210,16 +220,13 @@ class DosLibrary(private val context: Context,
         require(game.playable) { "Game is not ready" }
         val type = extension(game.path)
         val image = !game.folder && type in otherExtensions
-        if (image && isDisc(game.path)) return prepareDisc(game, tree,
-            File(mediaCache, "${game.key.hashName}-${game.contentId!!.substringAfter(':').take(16)}-disc"), cancelled)
-        val target = File(mediaCache, "${game.key.hashName}-${game.contentId!!.substringAfter(':').take(16)}" +
-            if (image) ".$type" else "")
+        if (image && isDisc(game.path)) return prepareDisc(game, tree, File(mediaCache, "${preparedStem(game)}-disc"), cancelled)
+        val target = File(mediaCache, preparedStem(game) + if (image) ".$type" else "")
         if (target.exists()) return target
         target.parentFile!!.mkdirs()
         if (image) {
             val copied = copySource(DocumentTreeWalker.FileEntry(Uri.parse(game.uri), game.path, -1, 0), cancelled)
             try {
-                require(hashFile(copied, cancelled) == game.contentId) { context.getString(R.string.game_changed_since_scan) }
                 require(copied.renameTo(target)) { "Could not prepare ${game.path}" }
             } finally { copied.delete() }
             return target
@@ -232,9 +239,6 @@ class DosLibrary(private val context: Context,
                     else walker.scan(tree ?: error(context.getString(R.string.choose_dos_folder_for_game)),
                         cancelled, { true }, {}).files.filter { game.rootFolder || it.path.startsWith("${game.path}/") }
                         .let { if (game.rootFolder) it else folderMembers(game.path, it) }
-                require(DosContentHash.documents(context, files, cancelled) == game.contentId) {
-                    context.getString(R.string.game_changed_since_scan)
-                }
                 val prefix = files.map { it.path.substringBefore('/') }.distinct().singleOrNull()
                     ?.takeIf { root -> files.all { it.path.startsWith("$root/") } }?.plus("/") ?: ""
                 files.forEach { item ->
@@ -254,9 +258,6 @@ class DosLibrary(private val context: Context,
                     try { DosZip.sevenZToZip(copied, zip, cancelled) } finally { copied.delete() }
                 }
                 try {
-                    require(DosContentHash.zip({ context.text(it) }, archive, cancelled) == game.contentId) {
-                        context.getString(R.string.game_changed_since_scan)
-                    }
                     DosZip.open(archive).use { zip ->
                         zip.entries().asSequence().filterNot { it.isDirectory }.forEach { entry ->
                             val file = File(pending, entry.name.replace('\\', '/'))
@@ -384,12 +385,14 @@ class DosLibrary(private val context: Context,
         val kind = work.kind ?: DosSetupKind.probe(context, name, item.uri) ?: return emptyList()
         val fingerprint = installerFingerprint(work)
         val old = scan.prior[item.path]
-        val inspection = knownContent(old, fingerprint, kind.prefix)?.let { DosSetupKind.Inspection(it, old!!.ownName) } ?: run {
+        val known = knownContent(old, fingerprint, kind.prefix)
+        val inspection = known?.let { DosSetupKind.Inspection(it.contentId, old!!.ownName) } ?: run {
             scan.hashStarted(item.path)
             kind.inspect(context, name, item.uri, work.parts.map { it.path.substringAfterLast('/').lowercase(Locale.ROOT) to it.uri })
         }
         return listOf(Game(item.path, item.uri.toString(), item.path, false, false, fingerprint, inspection.contentId, null,
-            installer = true, catalogId = catalogId(scan, item.path, inspection.contentId), ownName = inspection.gameName))
+            installer = true, catalogId = catalogId(scan, item.path, inspection.contentId), ownName = inspection.gameName,
+            idFingerprint = known?.idFingerprint))
     }
 
     private fun describe(work: ScanWork): String = when (work) {
@@ -405,12 +408,13 @@ class DosLibrary(private val context: Context,
         is ScanWork.Installer -> scan.prior[work.program.path] != null
     }
 
-    /** [old]'s content ID, when it is a game this scan need not read again. */
-    private fun knownContent(old: Game?, fingerprint: String, prefix: String): String? {
+    /** A known game's [contentId], the one it was imported with, and its [idFingerprint] (Game.idFingerprint). */
+    private class Known(val contentId: String, val idFingerprint: String?)
+
+    /** [old]'s content ID, when it is a game this scan need not read again: never, once imported (Kairo#46). */
+    private fun knownContent(old: Game?, fingerprint: String, prefix: String): Known? {
         if (old == null || old.contentId == null || old.error != null || !old.contentId.startsWith(prefix)) return null
-        if (old.fingerprint != fingerprint) android.util.Log.w("KairoLibrary",
-            "Known game changed: ${old.path}: ${old.fingerprint} -> $fingerprint")
-        return old.contentId
+        return Known(old.contentId, (old.idFingerprint ?: old.fingerprint).takeIf { it != fingerprint })
     }
 
     private fun inspectScanWork(work: ScanWork,
@@ -433,8 +437,9 @@ class DosLibrary(private val context: Context,
         var installedFrom: String? = null
         // The game's name an installed GOG setup's comment records; kept with the content ID.
         var ownName: String? = null
-        val contentId = knownContent(old, fingerprint, if (extension(item.path) in archiveExtensions)
-                "sha256-dos-manifest-v1:" else "sha256-dos-file-v1:")?.also { ownName = old!!.ownName } ?: run {
+        val known = knownContent(old, fingerprint, if (extension(item.path) in archiveExtensions)
+                "sha256-dos-manifest-v1:" else "sha256-dos-file-v1:")
+        val contentId = known?.contentId?.also { ownName = old!!.ownName } ?: run {
             scan.hashStarted(item.path)
             if (extension(item.path) in archiveExtensions) {
                 val inspection = DosContentHash.inspectZipDocument(
@@ -453,7 +458,8 @@ class DosLibrary(private val context: Context,
         }
         return listOf(Game(id, item.uri.toString(), item.path, false, false,
             fingerprint, contentId, null, installer,
-            catalogId = scan.earlier[id]?.catalogId ?: installedFrom ?: contentId, ownName = ownName))
+            catalogId = scan.earlier[id]?.catalogId ?: installedFrom ?: contentId, ownName = ownName,
+            idFingerprint = known?.idFingerprint))
     }
 
     /** A CUE sheet, named by its track data's content; an error entry when the data is not beside it. */
@@ -462,12 +468,13 @@ class DosLibrary(private val context: Context,
         if (work.data.isEmpty()) return listOf(Game(item.path, item.uri.toString(), item.path, false, false, "", null,
             context.getString(FrontendR.string.kairo_disk_needs_track_data, item.path.substringAfterLast('/'))))
         val fingerprint = "${item.size}:${item.modified}" + work.data.joinToString("") { ":${it.size}:${it.modified}" }
-        val contentId = knownContent(scan.prior[item.path], fingerprint, "sha256-dos-file-v1:") ?: run {
+        val known = knownContent(scan.prior[item.path], fingerprint, "sha256-dos-file-v1:")
+        val contentId = known?.contentId ?: run {
             scan.hashStarted(item.path)
             hashDocuments(work.data, scan.cancelled)
         }
         return listOf(Game(item.path, item.uri.toString(), item.path, false, false,
-            fingerprint, contentId, null, catalogId = catalogId(scan, item.path, contentId)))
+            fingerprint, contentId, null, catalogId = catalogId(scan, item.path, contentId), idFingerprint = known?.idFingerprint))
     }
 
     /**
@@ -483,13 +490,11 @@ class DosLibrary(private val context: Context,
         pending.deleteRecursively()
         try {
             pending.mkdirs()
-            val hash = FileHash(cancelled)
             data.forEach { (dataPath, dataUri) ->
                 context.contentResolver.openInputStream(dataUri)?.use { input ->
-                    File(pending, dataPath.substringAfterLast('/')).outputStream().use { hash.add(input, it) }
+                    File(pending, dataPath.substringAfterLast('/')).outputStream().use { copyChecked(input, it, cancelled) }
                 } ?: error("Unable to read $dataPath")
             }
-            require(hash.id() == game.contentId) { context.getString(R.string.game_changed_since_scan) }
             val sheet = copySource(DocumentTreeWalker.FileEntry(Uri.parse(game.uri), game.path, -1, 0), cancelled)
             try {
                 require(sheet.renameTo(File(pending, sheetName))) { "Could not prepare ${game.path}" }
@@ -513,7 +518,7 @@ class DosLibrary(private val context: Context,
     /**
      * [game], a CHD, as the disc image it was made from (the BIN its content ID hashes, shared
      * ChdImage) and that image's cue sheet in [target], which DOSBox mounts as it mounts a BIN/CUE;
-     * returns the sheet. The image is verified against the content ID as it is written.
+     * returns the sheet.
      */
     private fun prepareChd(game: Game, target: File, cancelled: AtomicBoolean): File {
         val sheet = File(target, sheetName(game.path))
@@ -524,8 +529,7 @@ class DosLibrary(private val context: Context,
         try {
             pending.mkdirs()
             openChd(Uri.parse(game.uri), game.path) { chd ->
-                val written = File(pending, binName).outputStream().use { output -> fileId(chd.inputStream(), cancelled, output) }
-                require(written.first == game.contentId) { context.getString(R.string.game_changed_since_scan) }
+                File(pending, binName).outputStream().use { output -> chd.inputStream().use { copyChecked(it, output, cancelled) } }
                 File(pending, sheet.name).writeText(chd.cue(binName))
             }
             DurableFiles.sync(pending)
@@ -619,13 +623,15 @@ class DosLibrary(private val context: Context,
         val id = folderId(work)
         val fingerprint = folderFingerprint(work)
         val old = scan.prior[id]
-        val contentId = knownContent(old, fingerprint, "sha256-dos-manifest-v1:") ?: run {
+        val known = knownContent(old, fingerprint, "sha256-dos-manifest-v1:")
+        val contentId = known?.contentId ?: run {
             scan.hashStarted(folderDisplay(work))
             DosContentHash.documents(context, if (work.root == "@root") work.members else folderMembers(work.root, work.members),
                 scan.cancelled)
         }
         return listOf(Game(id, folderUri(work).toString(), folderDisplay(work), true,
-            work.root == "@root", fingerprint, contentId, catalogId = catalogId(scan, id, contentId)))
+            work.root == "@root", fingerprint, contentId, catalogId = catalogId(scan, id, contentId),
+            idFingerprint = known?.idFingerprint))
     }
 
     private fun failedScanWork(work: ScanWork, scan: LibraryScanPipeline.ScanContext<Game>,
@@ -678,6 +684,22 @@ class DosLibrary(private val context: Context,
     private fun childId(tree: Uri, parentId: String, name: String, directory: Boolean): String? =
         documents.childId(tree, parentId, name, directory)
 
+    /**
+     * The name a prepared copy of [game] starts with: its key and its files as they are now
+     * ([Game.filesStamp]), so a copy is made again once they change.
+     */
+    private fun preparedStem(game: Game) = "${game.key.hashName}-${sha256(game.filesStamp).take(16)}"
+
+    /** Puts [source], an installed game's archive, where [prepare] finds [game]'s copy, so its first launch does not copy it again. */
+    fun stage(game: Game, source: File) {
+        val target = File(cache, "${preparedStem(game)}.zip")
+        if (!target.isFile) require(source.renameTo(target)) { "Could not prepare ${game.path}" }
+    }
+
+    /**
+     * A copy of [game]'s files to start from, as they are now. Nothing is read twice or checked: the
+     * scan's fingerprint tells whether they changed (Game.filesStamp), and changed files are played.
+     */
     fun prepare(game: Game, tree: Uri?, cancelled: AtomicBoolean,
                 wrapFolder: String? = null): File {
         require(game.playable) { "Game is not ready" }
@@ -688,8 +710,7 @@ class DosLibrary(private val context: Context,
             wrapFolder.none { it == '/' || it == '\\' || it == ':' } &&
             wrapFolder != "." && wrapFolder != "..") { "Invalid game folder" }
         val wrapping = if (wrapFolder != null) "-parent" else ""
-        val target = File(cache,
-            "${game.key.hashName}-${game.contentId!!.substringAfter(':').take(16)}$wrapping.$outputType")
+        val target = File(cache, "${preparedStem(game)}$wrapping.$outputType")
         val disc = !game.folder && isDisc(game.path)
         val discTarget = File(cache, target.name.substringBeforeLast('.') + "-disc")
         if (target.isFile) return target
@@ -698,6 +719,10 @@ class DosLibrary(private val context: Context,
         cache.listFiles()?.filter { it.name != target.name && it.name != discTarget.name && !it.name.endsWith(".part") }
             ?.forEach { it.deleteRecursively() }
         if (disc) return prepareDisc(game, tree, discTarget, cancelled)
+        fun keep(file: File): File {
+            require(file.renameTo(target)) { "Could not prepare game" }
+            return target
+        }
         try { if (!game.folder) {
             val source = DocumentTreeWalker.FileEntry(Uri.parse(game.uri), game.path, -1, 0)
             val copied = copySource(source, cancelled).let { copy ->
@@ -713,11 +738,6 @@ class DosLibrary(private val context: Context,
                 }
             }
             try {
-                require(if (extension(game.path) in archiveExtensions)
-                    DosContentHash.zip({ context.text(it) }, copied, cancelled) == game.contentId
-                    else hashFile(copied, cancelled) == game.contentId) {
-                    context.getString(R.string.game_changed_since_scan)
-                }
                 if (type in archiveExtensions + otherExtensions) {
                     if (type in archiveExtensions && wrapFolder != null &&
                         !hasOuterFolder(copied, wrapFolder)) {
@@ -741,15 +761,10 @@ class DosLibrary(private val context: Context,
                                         }
                                 }
                             }
-                            require(DosContentHash.zip({ context.text(it) }, pending, cancelled) == game.contentId) {
-                                context.getString(R.string.game_changed_while_preparing)
-                            }
-                            require(pending.renameTo(target)) { "Could not prepare game" }
+                            return keep(pending)
                         } finally { pending.delete() }
-                        return target
                     }
-                    require(copied.renameTo(target)) { "Could not prepare game" }
-                    return target
+                    return keep(copied)
                 }
                 val pending = File.createTempFile("dos-", ".zip.part", cache)
                 try {
@@ -758,7 +773,7 @@ class DosLibrary(private val context: Context,
                         copied.inputStream().use { copyChecked(it, zip, cancelled) }
                         zip.closeEntry()
                     }
-                    require(pending.renameTo(target)) { "Could not prepare game" }
+                    return keep(pending)
                 } finally { pending.delete() }
             } finally { copied.delete() }
         } else {
@@ -766,10 +781,6 @@ class DosLibrary(private val context: Context,
                 cancelled, { true }, {}).files.filter {
                 if (game.rootFolder) true
                 else it.path.startsWith("${game.path}/")
-            }
-            require(DosContentHash.documents(context, if (game.rootFolder) files else folderMembers(game.path, files),
-                    cancelled) == game.contentId) {
-                context.getString(R.string.game_changed_since_scan)
             }
             val pending = File.createTempFile("dos-", ".zip.part", cache)
             try {
@@ -788,13 +799,9 @@ class DosLibrary(private val context: Context,
                         }
                     }
                 }
-                require(DosContentHash.zip({ context.text(it) }, pending, cancelled) == game.contentId) {
-                    context.getString(R.string.game_changed_while_preparing)
-                }
-                require(pending.renameTo(target)) { "Could not prepare game" }
+                return keep(pending)
             } finally { pending.delete() }
         }
-        return target
         } catch (failure: Exception) {
             target.delete()
             throw failure
@@ -841,9 +848,6 @@ class DosLibrary(private val context: Context,
             output.write(buffer, 0, count)
         }
     }
-
-    private fun hashFile(file: File, cancelled: AtomicBoolean): String =
-        file.inputStream().use { fileId(it, cancelled).first }
 
     private fun hashDocument(source: DocumentTreeWalker.FileEntry,
                              cancelled: AtomicBoolean): String = hashDocuments(listOf(source), cancelled)
@@ -897,10 +901,16 @@ class DosLibrary(private val context: Context,
         writeText(game.id); writeText(game.uri); writeText(game.path)
         writeBoolean(game.folder); writeBoolean(game.rootFolder); writeText(game.fingerprint)
         writeOptionalText(game.contentId); writeOptionalText(game.error); writeBoolean(game.installer)
-        writeOptionalText(game.catalogId); writeOptionalText(game.ownName)
+        writeOptionalText(game.catalogId); writeOptionalText(game.ownName); writeOptionalText(game.idFingerprint)
     }
 
     private fun readCacheRecord(input: java.io.DataInputStream) = with(input) {
+        Game(readText(), readText(), readText(), readBoolean(), readBoolean(), readText(),
+            readOptionalText(), readOptionalText(), readBoolean(), catalogId = readOptionalText(), ownName = readOptionalText(),
+            idFingerprint = readOptionalText())
+    }
+    /** Version 5 did not record files changed since their ID was read. */
+    private fun readCacheRecordV5(input: java.io.DataInputStream) = with(input) {
         Game(readText(), readText(), readText(), readBoolean(), readBoolean(), readText(),
             readOptionalText(), readOptionalText(), readBoolean(), catalogId = readOptionalText(), ownName = readOptionalText())
     }

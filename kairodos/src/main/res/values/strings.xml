@@ -127,15 +127,11 @@
     <string name="installed_verifying">Verifying installed game archive…</string>
     <string name="installed_checking">Checking installed game archive…</string>
     <string name="installed_verification_failed">Installed game archive failed verification</string>
-    <string name="installed_name_taken">An installed archive with this name already exists and differs</string>
-    <string name="installed_changed">Installed game archive changed</string>
     <string name="installed_unavailable">Installed game is not available</string>
     <string name="installed_unverified">Installed game could not be verified</string>
     <string name="installer_remove_refused">The document provider could not remove the installer</string>
     <string name="game_not_removable">This game is not a removable library document</string>
     <string name="game_delete_refused">The document provider could not delete the game</string>
-    <string name="game_changed_since_scan">Game changed since it was scanned; use Recheck all files in Manage library</string>
-    <string name="game_changed_while_preparing">Game changed while preparing; use Recheck all files in Manage library</string>
     <string name="game_changed_while_copying">Game changed while copying</string>
     <string name="game_changed_while_hashing">Game changed while hashing</string>
     <string name="game_too_large">DOS game exceeds size limit</string>
@@ -153,7 +149,6 @@
 
     <!-- Preparing a game's drive. -->
     <string name="source_changed">This game\'s source changed</string>
-    <string name="source_changed_before_conversion">This game\'s source changed before its saved files were converted. They were preserved; restore the game\'s original files to convert them.</string>
     <string name="saves_from_another_copy">This game has saved files from another copy of it. Its existing writable game files were preserved.</string>
     <string name="legacy_saves_several">Several legacy game saves were found. They were preserved; the import needs a save selection.</string>
     <string name="checking_changed_files">Checking changed game files…</string>

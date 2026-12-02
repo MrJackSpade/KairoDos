@@ -38,14 +38,14 @@ internal enum class DosSetupKind(val prefix: String) {
 
     /**
      * Writes what the installer [contentId] (its program [program], named [name], and [parts])
-     * installs to the ZIP [target], whose comment names the installer (and the game's [gameName],
-     * the scan's); it must be the installer the scan saw. Returns the launch its files declare, when the game's start must be kept
+     * installs to the ZIP [target], whose comment names the installer by the ID it was imported with
+     * (and the game's [gameName], the scan's), so the installed game keeps its catalog record whatever
+     * its files are now. Returns the launch its files declare, when the game's start must be kept
      * apart from them (a Clickteam installer's shortcuts are not among its files), else null.
      */
     fun unpack(context: Context, name: String, program: Uri, parts: List<Pair<String, Uri>>, contentId: String,
                gameName: String?, target: File, cancelled: AtomicBoolean, progress: (Long) -> Unit): DosClickteamLaunch.Launch? = when (this) {
         CLICKTEAM -> DosClickteam.open(context, name, program, parts.map { it.second }).use { installer ->
-            require(DosClickteam.contentId(installer) == contentId) { context.getString(R.string.game_changed_since_scan) }
             val entries = DosClickteam.entries(installer)
             val launch = DosClickteamLaunch.launch(DosClickteam.files(installer), entries)
             DosClickteam.writeZip(installer, target, DosClickteam.comment(DosClickteam.Installed(contentId, entries)),
@@ -53,8 +53,7 @@ internal enum class DosSetupKind(val prefix: String) {
             launch
         }
         GOG -> {
-            // The content ID is every language's file list; the ZIP is the device language's install.
-            require(inspect(context, name, program, parts).contentId == contentId) { context.getString(R.string.game_changed_since_scan) }
+            // The ZIP is the device language's install.
             DosGogSetup.open(context, name, program, parts, DosGogSetup.deviceLanguage(context)).use { installer ->
                 DosGogSetup.writeZip(installer, target, DosGogSetup.comment(DosGogSetup.Installed(contentId, gameName)),
                     cancelled, progress)

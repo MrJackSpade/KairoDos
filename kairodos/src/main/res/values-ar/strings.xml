@@ -218,9 +218,7 @@
     <!-- EN: Installed game archive failed verification -->
     <string name="installed_verification_failed">فشل التحقق من أرشيف اللعبة المثبّتة</string>
     <!-- EN: An installed archive with this name already exists and differs -->
-    <string name="installed_name_taken">يوجد أرشيف مثبّت بهذا الاسم بالفعل وهو مختلف</string>
     <!-- EN: Installed game archive changed -->
-    <string name="installed_changed">تغيّر أرشيف اللعبة المثبّتة</string>
     <!-- EN: Installed game is not available -->
     <string name="installed_unavailable">اللعبة المثبّتة غير متاحة</string>
     <!-- EN: Installed game could not be verified -->
@@ -232,9 +230,7 @@
     <!-- EN: The document provider could not delete the game -->
     <string name="game_delete_refused">تعذّر على موفّر المستندات حذف اللعبة</string>
     <!-- EN: Game changed since it was scanned; use Recheck all files in Manage library -->
-    <string name="game_changed_since_scan">تغيّرت اللعبة منذ فحصها؛ استخدم «إعادة فحص كل الملفات» في إدارة المكتبة</string>
     <!-- EN: Game changed while preparing; use Recheck all files in Manage library -->
-    <string name="game_changed_while_preparing">تغيّرت اللعبة أثناء التجهيز؛ استخدم «إعادة فحص كل الملفات» في إدارة المكتبة</string>
     <!-- EN: Game changed while copying -->
     <string name="game_changed_while_copying">تغيّرت اللعبة أثناء النسخ</string>
     <!-- EN: Game changed while hashing -->
@@ -264,7 +260,6 @@
     <!-- EN: This game\'s source changed -->
     <string name="source_changed">تغيّر مصدر هذه اللعبة</string>
     <!-- EN: This game\'s source changed before its saved files were converted. They were preserved; restore the game\'s original files to convert them. -->
-    <string name="source_changed_before_conversion">تغيّر مصدر هذه اللعبة قبل تحويل ملفاتها المحفوظة. تم الاحتفاظ بها؛ استعد الملفات الأصلية للعبة لتحويلها.</string>
     <!-- EN: This game has saved files from another copy of it. Its existing writable game files were preserved. -->
     <string name="saves_from_another_copy">لدى هذه اللعبة ملفات محفوظة من نسخة أخرى منها. تم الاحتفاظ بملفات اللعبة القابلة للكتابة الموجودة.</string>
     <!-- EN: Several legacy game saves were found. They were preserved; the import needs a save selection. -->
