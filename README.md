@@ -102,8 +102,8 @@ KairoDos recognizes games downloaded from three sources and installs them for yo
 | [GOG](https://www.gog.com/) | The offline installer (`setup_….exe`), with its `-1.bin`, `-2.bin`… files beside it if it has any |
 
 1. Launch the installer once. KairoDos installs the game itself, with nothing to click through: the installer never runs.
-2. The installed game is saved beside the installer in your game folder and appears in your library as a game of its own. It starts the way its installer set it up.
-3. When you finish playing, KairoDos offers to remove the installer and its extra files. You can keep it.
+2. The installed game is saved beside the installer in your game folder, appears in your library as a game of its own, and starts.
+3. As it starts, KairoDos asks whether to remove the installer and its extra files. You can keep them.
 
 - **GOG.** The game is installed in your device's language when the installer offers it, and the installed copy is named after the game. A GOG game you already installed on a PC works too: copy its installation folder into your game folder. Only GOG's DOS games run; its Windows games are not supported.
 - **Other programs.** Only these installers are offered for installation. Any other EXE is listed as a program to run.
