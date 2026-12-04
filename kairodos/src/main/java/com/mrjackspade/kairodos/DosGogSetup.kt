@@ -7,12 +7,14 @@ import com.mrjackspade.kairo.frontend.InnoSetupInstaller
 import java.io.File
 import java.io.FileInputStream
 import java.io.OutputStream
+import java.nio.channels.FileChannel
 import java.util.Locale
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -27,17 +29,49 @@ internal object DosGogSetup {
     const val PREFIX = "sha256-dos-gog-setup-v1:"
 
     /**
-     * Whether the program at [uri] (named [name]) is a GOG setup: an Inno Setup installer GOG made
-     * that installs a GOG manifest at the top of the game's folder. Read from its headers alone.
+     * Whether the program at [uri] (named [name]) is a GOG setup ([isSetup]). Read from its headers alone.
      */
     fun isInstaller(context: Context, name: String, uri: Uri): Boolean =
         (context.contentResolver.openFileDescriptor(uri, "r") ?: error("Unable to open $uri")).use { document ->
             FileInputStream(document.fileDescriptor).channel.use { channel ->
-                if (!InnoSetupInstaller.isInstaller(channel)) return false
-                val listing = InnoSetupInstaller.listing(channel, name)
-                listing.gog && listing.names.any { '/' !in it && DosGogInstall.hasManifestName(it) }
+                InnoSetupInstaller.isInstaller(channel) && isSetup(InnoSetupInstaller.listing(channel, name))
             }
         }
+
+    private val DOSBOX = Regex("(?i)dosbox")
+
+    /** Whether [path], a file's path from the game's folder, is a GOG manifest at its top. */
+    private fun isTopManifest(path: String) = '/' !in path && DosGogInstall.hasManifestName(path)
+
+    /**
+     * Whether the installer [listing] is of is a GOG setup the library lists: GOG made it, and it
+     * installs a GOG manifest at the top of the game's folder, or, from before GOG's manifests
+     * (Darklands' setup 2.0.0.6), installs DOSBox and makes shortcuts that start it ([launchEntries]).
+     */
+    fun isSetup(listing: InnoSetupInstaller.Companion.Listing): Boolean = listing.gog &&
+        (listing.names.any(::isTopManifest) || (listing.shortcuts.isNotEmpty() && listing.names.any { DOSBOX.containsMatchIn(it) }))
+
+    /**
+     * The shortcut that starts the game a setup from before GOG's manifests installs: its first, the
+     * game's own (the others are tools: graphics setup, settings, multiplayer), as GOG's manifests
+     * mark the game's task primary. Empty for a setup that installs a manifest, which gives its launch.
+     */
+    fun launchEntries(installer: InnoSetupInstaller): List<DosClickteamLaunch.Entry> =
+        if (installer.members.any { isTopManifest(it.name) }) emptyList()
+        else installer.shortcuts.take(1).map { DosClickteamLaunch.Entry(it.target, it.arguments, it.folder) }
+
+    /**
+     * Writes what [installer] installs to the ZIP [target] (writeZip), its comment recording the
+     * setup ([contentId]), the game's [gameName] and its [launchEntries]. Returns the launch those
+     * entries give, read from the ZIP, or null when its manifest gives it, read as it starts (DosGogInstall).
+     */
+    fun unpack(installer: InnoSetupInstaller, target: File, contentId: String, gameName: String?, cancelled: AtomicBoolean,
+               progress: (Long) -> Unit): DosClickteamLaunch.Launch? {
+        val entries = launchEntries(installer)
+        writeZip(installer, target, comment(Installed(contentId, gameName, entries)), cancelled, progress)
+        if (entries.isEmpty()) return null
+        return FileChannel.open(target.toPath()).use { DosArchiveLaunch.launch(it, entries, firstIsStandard = true) }
+    }
 
     /**
      * The slices a setup's program [name] has among [siblings] (by lower-case name): `<name>-<n>.bin`,
@@ -86,10 +120,14 @@ internal object DosGogSetup {
 
     fun contentId(installer: InnoSetupInstaller) = PREFIX + installer.contentDigest().joinToString("") { "%02x".format(it) }
 
-    /** The game's name, as the GOG manifests [installer] installs at the top of its folder name it (DosGogInstall.name). */
+    /**
+     * The game's name, as the GOG manifests [installer] installs at the top of its folder name it
+     * (DosGogInstall.name), else as the installer names it ([InnoSetupInstaller.title]): GOG's setups
+     * from before its manifests (2.0.0.x) install none.
+     */
     fun gameName(installer: InnoSetupInstaller): String? = DosGogInstall.name(installer.members
         .filter { '/' !in it.name && DosGogInstall.hasManifestName(it.name) }.sortedBy { it.name.lowercase(Locale.ROOT) }
-        .map { member -> installer.open(member).use { String(it.readBytes(), Charsets.UTF_8) } })
+        .map { member -> installer.open(member).use { String(it.readBytes(), Charsets.UTF_8) } }) ?: installer.title
 
     /**
      * The installed archive's file name for the game [name]: as it is, but for the characters a file
@@ -104,12 +142,26 @@ internal object DosGogSetup {
 
     private const val COMMENT_FORMAT = "kairo-gog-setup-v1"
 
-    /** What an installed archive's comment records: the setup it came from ([installer], its content ID) and the game's [name]. */
-    data class Installed(val installer: String, val name: String?)
+    /**
+     * What an installed archive's comment records: the setup it came from ([installer], its content
+     * ID), the game's [name], and the shortcut that starts it when no manifest does ([entries], launchEntries).
+     */
+    data class Installed(val installer: String, val name: String?, val entries: List<DosClickteamLaunch.Entry> = emptyList())
 
-    /** The installed archive's comment: the setup it came from, so it keeps the setup's catalog record, and the game's name. */
+    /**
+     * The installed archive's comment: the setup it came from, so it keeps the setup's catalog record,
+     * the game's name, and the shortcuts that start it, so its launch is derived from the archive alone.
+     */
     fun comment(installed: Installed): String = JSONObject().put("format", COMMENT_FORMAT).put("installer", installed.installer)
-        .apply { installed.name?.let { put("name", it) } }.toString()
+        .apply { installed.name?.let { put("name", it) } }
+        .apply {
+            if (installed.entries.isNotEmpty()) put("shortcuts", JSONArray().apply {
+                installed.entries.forEach { entry ->
+                    put(JSONObject().put("target", entry.target).put("arguments", entry.arguments)
+                        .apply { entry.folder?.let { put("folder", it) } })
+                }
+            })
+        }.toString()
 
     /**
      * What [comment] records, when it is an installed archive's; null for any other comment (an
@@ -118,7 +170,14 @@ internal object DosGogSetup {
     fun installed(comment: String?): Installed? {
         val json = comment?.takeIf { it.startsWith("{") }?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
         if (json.optString("format") != COMMENT_FORMAT) return null
-        return Installed(json.getString("installer"), if (json.has("name")) json.getString("name") else null)
+        val shortcuts = json.optJSONArray("shortcuts")
+        val entries = if (shortcuts == null) emptyList() else (0 until shortcuts.length()).map { index ->
+            shortcuts.getJSONObject(index).let { entry ->
+                DosClickteamLaunch.Entry(entry.getString("target"), entry.getString("arguments"),
+                    if (entry.has("folder")) entry.getString("folder") else null)
+            }
+        }
+        return Installed(json.getString("installer"), if (json.has("name")) json.getString("name") else null, entries)
     }
 
     /**

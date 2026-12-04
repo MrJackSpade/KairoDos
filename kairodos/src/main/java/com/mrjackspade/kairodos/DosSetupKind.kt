@@ -36,12 +36,18 @@ internal enum class DosSetupKind(val prefix: String) {
         }
     }
 
+    /** The game's name the installer whose program is [program] (named [name]) with its [parts] gives, as [inspect] reads it. */
+    fun gameName(context: Context, name: String, program: Uri, parts: List<Pair<String, Uri>>): String? = when (this) {
+        CLICKTEAM -> null
+        GOG -> DosGogSetup.open(context, name, program, parts, null).use(DosGogSetup::gameName)
+    }
+
     /**
      * Writes what the installer [contentId] (its program [program], named [name], and [parts])
      * installs to the ZIP [target], whose comment names the installer by the ID it was imported with
      * (and the game's [gameName], the scan's), so the installed game keeps its catalog record whatever
      * its files are now. Returns the launch its files declare, when the game's start must be kept
-     * apart from them (a Clickteam installer's shortcuts are not among its files), else null.
+     * apart from them (an installer's shortcuts are not among its files), else null.
      */
     fun unpack(context: Context, name: String, program: Uri, parts: List<Pair<String, Uri>>, contentId: String,
                gameName: String?, target: File, cancelled: AtomicBoolean, progress: (Long) -> Unit): DosClickteamLaunch.Launch? = when (this) {
@@ -52,14 +58,10 @@ internal enum class DosSetupKind(val prefix: String) {
                 cancelled, progress)
             launch
         }
-        GOG -> {
-            // The ZIP is the device language's install.
-            DosGogSetup.open(context, name, program, parts, DosGogSetup.deviceLanguage(context)).use { installer ->
-                DosGogSetup.writeZip(installer, target, DosGogSetup.comment(DosGogSetup.Installed(contentId, gameName)),
-                    cancelled, progress)
-            }
-            // Its own GOG manifest gives its launch, read as it starts (DosGogInstall).
-            null
+        // The ZIP is the device language's install. Its GOG manifest gives its launch, read as it
+        // starts (DosGogInstall); a setup from before GOG's manifests gives it by its shortcut.
+        GOG -> DosGogSetup.open(context, name, program, parts, DosGogSetup.deviceLanguage(context)).use { installer ->
+            DosGogSetup.unpack(installer, target, contentId, gameName, cancelled, progress)
         }
     }
 

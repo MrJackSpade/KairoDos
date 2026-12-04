@@ -68,6 +68,40 @@ class DosGogInstallTest {
             manifest.tasks)
     }
 
+    /** BioForge's manifest (setup 2.1.0.14), from before play tasks had categories: its primary task is the game. */
+    @Test fun aManifestWithoutCategoriesGivesItsPrimaryTaskAndNotItsTools() {
+        val manifest = DosGogInstall.manifest("""{"gameId": "1207659125", "rootGameId": "1207659125", "name": "Bioforge", "playTasks": [
+            {"isPrimary": true, "type": "FileTask", "path": "DOSBOX\\dosbox.exe", "workingDir": "DOSBOX",
+             "arguments": "-conf \"..\\dosboxBIO.conf\" -conf \"..\\dosboxBIO_single.conf\" -noconsole -c \"exit\""},
+            {"name": "Graphic Mode Setup", "type": "FileTask", "path": "DOSBOX\\GOGDOSConfig.exe", "workingDir": "DOSBOX", "arguments": "1207659125"},
+            {"name": "Launch Settings", "type": "FileTask", "path": "DOSBOX\\dosbox.exe", "workingDir": "DOSBOX",
+             "arguments": "-conf \"..\\dosboxBIO.conf\" -conf \"..\\dosboxBIO_settings.conf\" -noconsole -c \"exit\""},
+            {"name": "Reference Card", "type": "FileTask", "path": "BioForge - Reference Card.pdf", "workingDir": ""}]}""")!!
+        assertEquals(listOf(DosGogInstall.Task("DOSBOX/dosbox.exe",
+            "-conf \"..\\dosboxBIO.conf\" -conf \"..\\dosboxBIO_single.conf\" -noconsole -c \"exit\"", "DOSBOX")), manifest.tasks)
+    }
+
+    /** Spelljammer's play task (setup 2.3) names no working folder: it starts in the install folder, where its configurations are. */
+    @Test fun aTaskNamingNoWorkingFolderStartsInTheInstallFolder() {
+        val manifest = """{"gameId": "1582445378", "rootGameId": "1582445378", "playTasks": [
+            {"category": "game", "isPrimary": true, "type": "FileTask", "path": "DOSBOX/DOSBox.exe",
+             "arguments": "-noconsole -conf spelljam-eng-base.conf -conf spelljam-eng-graphics.conf -conf spelljam-eng-game.conf"}]}"""
+        val launch = DosGogInstall.launch(Installed("goggame-1582445378.info" to manifest, "DOSBOX/DOSBox.exe" to dosbox,
+            "spelljam-eng-base.conf" to "[cpu]\ncycles=fixed 15000\n", "spelljam-eng-graphics.conf" to "[render]\naspect=true\n",
+            "spelljam-eng-game.conf" to "[autoexec]\nSPACE\n"), listOf("goggame-1582445378.info"))!!
+        assertEquals("", launch.folder)
+        assertEquals(mapOf("dosbox.conf" to "[cpu]\ncycles = fixed 15000\n[render]\naspect = true\n[autoexec]\nSPACE\n"), launch.configs)
+    }
+
+    @Test fun anInstalledArchivesCommentKeepsTheShortcutThatStartsIt() {
+        val entry = DosClickteamLaunch.Entry("DOSBOX/dosbox.exe",
+            "-conf \"..\\dosboxDarklands.conf\" -conf \"..\\dosboxDarklands_single.conf\" -noconsole -c exit", "DOSBOX")
+        val installed = DosGogSetup.Installed("sha256-dos-gog-setup-v1:ab", null, listOf(entry))
+        assertEquals(installed, DosGogSetup.installed(DosGogSetup.comment(installed)))
+        val manifestOnly = DosGogSetup.Installed("sha256-dos-gog-setup-v1:cd", "The Elder Scrolls: Arena")
+        assertEquals(manifestOnly, DosGogSetup.installed(DosGogSetup.comment(manifestOnly)))
+    }
+
     @Test fun aManifestWithNoGameToPlayIsNotOne() {
         assertNull(DosGogInstall.manifest("{\"gameId\": \"2\", \"rootGameId\": \"1\", \"name\": \"Soundtrack\"}"))
         assertNull(DosGogInstall.manifest("{\"gameId\": \"2\", \"playTasks\": [{\"category\": \"document\", \"type\": \"FileTask\", \"path\": \"Manual.pdf\"}]}"))

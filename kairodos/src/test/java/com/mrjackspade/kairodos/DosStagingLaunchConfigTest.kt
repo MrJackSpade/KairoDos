@@ -156,6 +156,33 @@ class DosStagingLaunchConfigTest {
         assertEquals(listOf("SAVEGAME.00"), overlay.list()!!.toList())
     }
 
+    /**
+     * Return of the Phantom's GOG launch: its DOSBox runs in dosbox_windows, where no RotP.iso is, so
+     * IMGMOUNT finds the image as DOSBox does then, as a DOS path from where DOS is: C:\RotP.iso.
+     */
+    @Test fun anImageTheLaunchFolderHasNotIsFoundAsADosPathFromWhereDosIs() {
+        file("RotP.iso")
+        file("MPS/PHANTOM/PHANTOM.BAT")
+        file("MPS/PHANTOM/CD.ISO")
+        file("dosbox_windows/DOSBox.exe")
+        val phantom = "[autoexec]\nmount C \"..\"\nC:\nimgmount D RotP.iso -t iso\nCD MPS\nCD PHANTOM\n" +
+            "imgmount E cd.iso -t iso\ncd ..\\..\nimgmount F \"C:\\MPS\\PHANTOM\\CD.ISO\" -t iso\nPHANTOM.BAT\nEXIT\n"
+        val lines = resolved(compose(DosLaunch("dosbox_windows", mapOf("dosbox.conf" to phantom), false)))
+        val autoexec = lines.subList(lines.indexOf("[autoexec]"), lines.indexOfFirst { it.startsWith("[sdl]") })
+        assertEquals(listOf("[autoexec]", "@echo off", "mount C <>", "mount C <overlay/> -t overlay", "C:",
+            "C:", "imgmount D <RotP.iso> -t iso", "CD MPS", "CD PHANTOM",
+            "imgmount E <MPS/PHANTOM/CD.ISO> -t iso", "cd ..\\..", "imgmount F <MPS/PHANTOM/CD.ISO> -t iso",
+            "PHANTOM.BAT", "EXIT"), autoexec)
+    }
+
+    @Test fun anImageInTheLaunchFolderIsTheOneMountedThoughDosHasOneByTheSameName() {
+        file("RotP.iso", "the game's")
+        file("dosbox_windows/RotP.iso", "beside DOSBox")
+        val config = "[autoexec]\nmount C \"..\"\nC:\nimgmount D RotP.iso -t iso\n"
+        val lines = resolved(compose(DosLaunch("dosbox_windows", mapOf("dosbox.conf" to config), false)))
+        assertTrue(lines.contains("imgmount D <dosbox_windows/RotP.iso> -t iso"))
+    }
+
     @Test fun aPathOutOfTheGamesDriveIsRefused() {
         file("DOSBOX/dosbox.exe")
         val config = "[autoexec]\nmount c \"..\"\nmount d \"..\\..\\..\" -t cdrom\n"

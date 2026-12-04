@@ -17,8 +17,12 @@ internal object DosGogInstall {
     /** GOG's manifest name. */
     private val MANIFEST = Regex("(?i)^goggame-\\d+\\.info$")
 
-    /** A play task: the file it starts ([path], from the install folder), its arguments and the folder it starts in. */
-    data class Task(val path: String, val arguments: String, val workingDir: String?)
+    /**
+     * A play task: the file it starts ([path], from the install folder), its arguments and the folder
+     * it starts in ([workingDir], from the install folder; a task naming none starts in the install
+     * folder, as Spelljammer's `-conf spelljam-eng-base.conf` beside its manifest shows).
+     */
+    data class Task(val path: String, val arguments: String, val workingDir: String)
 
     /** A manifest's product, the product it belongs to, and its game play tasks, the primary one first. */
     data class Manifest(val gameId: String, val rootGameId: String, val tasks: List<Task>)
@@ -26,17 +30,21 @@ internal object DosGogInstall {
     /** Whether [path]'s file has a GOG manifest's name. */
     fun hasManifestName(path: String) = MANIFEST.matches(path.substringAfterLast('/'))
 
-    /** [text] as a manifest: null when it names no game play task. Text that is not JSON fails. */
+    /**
+     * [text] as a manifest: null when it names no game play task. A game task is one of category
+     * "game"; a manifest from before tasks had categories (BioForge's, Aladdin's) marks its game's
+     * only by `isPrimary`, its others being tools and documents. Text that is not JSON fails.
+     */
     fun manifest(text: String): Manifest? {
         val json = JSONObject(text.removePrefix("\uFEFF"))
         val tasks = json.optJSONArray("playTasks") ?: return null
         val games = (0 until tasks.length()).map { tasks.getJSONObject(it) }.filter { task ->
-            task.optString("category") == "game" && task.optString("type") == "FileTask" && task.optString("path").isNotEmpty()
+            val game = if (task.has("category")) task.getString("category") == "game" else task.optBoolean("isPrimary")
+            game && task.optString("type") == "FileTask" && task.optString("path").isNotEmpty()
         }
         if (games.isEmpty()) return null
         val ordered = games.sortedByDescending { it.optBoolean("isPrimary") }.map { task ->
-            Task(task.getString("path").replace('\\', '/'), task.optString("arguments"),
-                if (task.has("workingDir")) task.getString("workingDir").replace('\\', '/') else null)
+            Task(task.getString("path").replace('\\', '/'), task.optString("arguments"), task.optString("workingDir").replace('\\', '/'))
         }
         val gameId = json.optString("gameId")
         return Manifest(gameId, json.optString("rootGameId").ifEmpty { gameId }, ordered)

@@ -72,7 +72,12 @@ class DosLibrary(private val context: Context,
          * while they are those files. The ID stays the one the game was imported with (its catalog
          * record); a change to its files changes only what it plays ([filesStamp]).
          */
-        val idFingerprint: String? = null
+        val idFingerprint: String? = null,
+        /**
+         * A GOG setup a scan found no name for before a setup without GOG's manifest was named by its
+         * installer (cache layout 6): the next scan reads its name again, its content ID kept. Never cached.
+         */
+        val nameUnread: Boolean = false
     ) : LibraryItem {
         /** What its files are now, for its drive (DosStagingStorage): its content ID while unchanged, else their fingerprint. */
         val filesStamp: String get() = if (idFingerprint == null) contentId!! else "dos-files-v1:$fingerprint"
@@ -93,10 +98,11 @@ class DosLibrary(private val context: Context,
         override val mediaLabel: UiText get() = UiText.res(R.string.dos_game)
     }
 
-    private val storeCache = VersionedLibraryCache(File(context.filesDir, "dos-library-v2.bin"), 6,
+    private val storeCache = VersionedLibraryCache(File(context.filesDir, "dos-library-v2.bin"), 7,
         64 * 1024 * 1024, 50_000, ::writeCacheRecord, ::readCacheRecord,
         VersionedLibraryCache.Legacy(File(context.filesDir, "dos-library-v1.json"), 2, "games",
-            ::decodeLegacyEntry), mapOf(3 to ::readCacheRecordV3, 4 to ::readCacheRecordV4, 5 to ::readCacheRecordV5))
+            ::decodeLegacyEntry), mapOf(3 to ::readCacheRecordV3, 4 to ::readCacheRecordV4, 5 to ::readCacheRecordV5,
+            6 to ::readCacheRecordV6))
     private val walker = DocumentTreeWalker(context)
     /** The games folder's listings, so a launch lists only the folders that changed (ScanDepth). */
     private val folderListings = FolderListings(File(context.filesDir, "folder-listings-v1.json"))
@@ -160,16 +166,35 @@ class DosLibrary(private val context: Context,
         val contentId = inspection?.contentId ?: inspected?.contentId ?: hashSource(source, cancelled)
         val installer = setup != null || inspection?.exodosSource == true &&
             !isInstalledArchive(file.name)
-        // What an installer installed keeps the installer's catalog record.
-        val installed = DosClickteam.installed(inspection?.comment)
-        if (installed != null && !filesRecords.has(contentId))
-            keepFilesRecord(listOf(installed.installer, contentId), DosClickteam.launch(context, file.uri, installed))
-        val gog = DosGogSetup.installed(inspection?.comment)
-        val installedFrom = installed?.installer ?: gog?.installer
+        val installed = inspection?.comment?.let { installedArchive(it, file.uri, contentId) }
         // Keyed by its path relative to the library folder, or its URI where it has none (Kairo#56).
         return Game(file.key, file.uri.toString(), file.name,
             false, false, "${file.size}:${file.modified}", contentId, null, installer, true,
-            catalogId = installedFrom ?: contentId, ownName = inspected?.gameName ?: gog?.name)
+            catalogId = installed?.installer ?: contentId, ownName = inspected?.gameName ?: installed?.name)
+    }
+
+    /** What an installed archive's comment records: the installer it came from, and the game's name a GOG setup's gives. */
+    private class InstalledFrom(val installer: String, val name: String?)
+
+    /**
+     * The installer the archive at [uri] (its content ID [contentId]) was installed from, as its
+     * [comment] records it; null for any other archive. It keeps the installer's catalog record, and
+     * the launch its installer's shortcuts give (a Collection Chamber installer's; a GOG setup's from
+     * before GOG's manifests), read from its own files when no record has it yet. A GOG setup's
+     * manifest gives its launch as it starts.
+     */
+    private fun installedArchive(comment: String, uri: Uri, contentId: String): InstalledFrom? {
+        DosClickteam.installed(comment)?.let { installed ->
+            if (!filesRecords.has(contentId))
+                keepFilesRecord(listOf(installed.installer, contentId), DosArchiveLaunch.launch(context, uri, installed.entries, false))
+            return InstalledFrom(installed.installer, null)
+        }
+        DosGogSetup.installed(comment)?.let { installed ->
+            if (installed.entries.isNotEmpty() && !filesRecords.has(contentId))
+                keepFilesRecord(listOf(installed.installer, contentId), DosArchiveLaunch.launch(context, uri, installed.entries, true))
+            return InstalledFrom(installed.installer, installed.name)
+        }
+        return null
     }
 
     /** A new game [name] on an empty C: drive, which [saveBlank] writes to the games folder as `<name>.zip`. */
@@ -386,9 +411,13 @@ class DosLibrary(private val context: Context,
         val fingerprint = installerFingerprint(work)
         val old = scan.prior[item.path]
         val known = knownContent(old, fingerprint, kind.prefix)
-        val inspection = known?.let { DosSetupKind.Inspection(it.contentId, old!!.ownName) } ?: run {
+        val parts = work.parts.map { it.path.substringAfterLast('/').lowercase(Locale.ROOT) to it.uri }
+        val inspection = known?.let {
+            // Its ID stays the one it was imported with; only a name an earlier rule could not find is read again.
+            DosSetupKind.Inspection(it.contentId, if (old!!.nameUnread) kind.gameName(context, name, item.uri, parts) else old.ownName)
+        } ?: run {
             scan.hashStarted(item.path)
-            kind.inspect(context, name, item.uri, work.parts.map { it.path.substringAfterLast('/').lowercase(Locale.ROOT) to it.uri })
+            kind.inspect(context, name, item.uri, parts)
         }
         return listOf(Game(item.path, item.uri.toString(), item.path, false, false, fingerprint, inspection.contentId, null,
             installer = true, catalogId = catalogId(scan, item.path, inspection.contentId), ownName = inspection.gameName,
@@ -446,13 +475,10 @@ class DosLibrary(private val context: Context,
                     context, item.uri, scan.cancelled, sevenZ = extension(item.path) == "7z")
                 installer = inspection.exodosSource &&
                     !isInstalledArchive(item.path.substringAfterLast('/'))
-                DosClickteam.installed(inspection.comment)?.let { installed ->
+                inspection.comment?.let { installedArchive(it, item.uri, inspection.contentId) }?.let { installed ->
                     installedFrom = installed.installer
-                    if (!filesRecords.has(inspection.contentId))
-                        keepFilesRecord(listOf(installed.installer, inspection.contentId), DosClickteam.launch(context, item.uri, installed))
+                    ownName = installed.name
                 }
-                // What a GOG setup installed: its launch is its own manifest's, read as it starts.
-                DosGogSetup.installed(inspection.comment)?.let { installedFrom = it.installer; ownName = it.name }
                 inspection.contentId
             } else hashSource(item, scan.cancelled)
         }
@@ -908,6 +934,11 @@ class DosLibrary(private val context: Context,
         Game(readText(), readText(), readText(), readBoolean(), readBoolean(), readText(),
             readOptionalText(), readOptionalText(), readBoolean(), catalogId = readOptionalText(), ownName = readOptionalText(),
             idFingerprint = readOptionalText())
+    }
+    /** Version 6 named a GOG setup only by GOG's manifest: one it found none for has its name read again. */
+    private fun readCacheRecordV6(input: java.io.DataInputStream) = readCacheRecord(input).let { game ->
+        if (game.installer && game.ownName == null && DosSetupKind.of(game.contentId) == DosSetupKind.GOG)
+            game.copy(nameUnread = true) else game
     }
     /** Version 5 did not record files changed since their ID was read. */
     private fun readCacheRecordV5(input: java.io.DataInputStream) = with(input) {

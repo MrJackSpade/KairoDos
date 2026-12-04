@@ -238,6 +238,13 @@ internal object DosStagingLaunchConfig {
             }
             return layer.absolutePath
         }
+        val dos = DosLocation()
+        // An image IMGMOUNT names: as DOSBox opens it, the host path from the launch folder, else the DOS
+        // path from where DOS is (a GOG install's DOSBox runs in its DOSBOX folder and names "RotP.iso" on C:).
+        fun imagePath(written: String): String {
+            val host = nativePath(written)
+            return if (File(host).isFile) host else dos.hostFile(written)?.absolutePath ?: host
+        }
         val lines = ArrayList<String>()
         // What the DOSBox the configurations are written for does where Staging does otherwise, before
         // the game's own settings, so a configuration that sets it still does.
@@ -268,6 +275,8 @@ internal object DosStagingLaunchConfig {
             lines += "mount $contentDrive ${operand(initialRoot)}" + initialOptions
             overlayMount(contentDrive, initialRoot, initialOptions)?.let(lines::add)
             lines += "$contentDrive:"
+            dos.mounted(contentDrive.single(), File(initialRoot))
+            dos.run("$contentDrive:")
             if (!manualProgram) lines += DosLaunchConfig.setupLines(folder, player)
             if (source == null && autoexec == null) {
                 if (drive.media != null) {
@@ -289,6 +298,7 @@ internal object DosStagingLaunchConfig {
             } else for (original in commands.lineSequence()) {
                 val line = original.trimEnd('\r')
                 val trimmed = line.trim()
+                dos.run(trimmed)
                 // The content drive's mount went in above. A later C: stays: a game's menu switches
                 // to its CD (D:) and back to C: before starting the next program.
                 if (mountC.matches(trimmed)) {
@@ -307,6 +317,7 @@ internal object DosStagingLaunchConfig {
                         else mounted.groupValues[1]
                     lines += "$prefix${mounted.groupValues[2]} ${operand(if (image) writableImage(path) else path)}${mounted.groupValues[5]}"
                     if (!image) overlayMount(mounted.groupValues[2], path, mounted.groupValues[5])?.let(lines::add)
+                    if (!image && File(path).isDirectory) dos.mounted(mounted.groupValues[2].uppercase().single(), File(path))
                     continue
                 }
                 if (trimmed.startsWith("imgmount ", true) || trimmed.startsWith("@imgmount ", true)) {
@@ -326,7 +337,7 @@ internal object DosStagingLaunchConfig {
                         // An option's value ("-t iso") is not a path, though it reads as a relative one.
                         val optionValue = index > 0 && tokens[index - 1].lowercase() in IMGMOUNT_VALUE_OPTIONS
                         if (index < 2 || token.startsWith('-') || optionValue) token else {
-                            val path = writableImage(nativePath(token.trim('"')))
+                            val path = writableImage(imagePath(token.trim('"')))
                             if (path != token.trim('"')) operand(path) else token
                         }
                     }.joinToString(" ")

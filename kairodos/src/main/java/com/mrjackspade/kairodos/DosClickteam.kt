@@ -93,21 +93,6 @@ internal object DosClickteam {
         })
     }
 
-    /** The launch the installed archive at [uri] declares ([installed]), read from its own files. */
-    fun launch(context: Context, uri: Uri, installed: Installed): DosClickteamLaunch.Launch? =
-        (context.contentResolver.openFileDescriptor(uri, "r") ?: error("Unable to open $uri")).use { document ->
-            FileInputStream(document.fileDescriptor).channel.use { channel ->
-                DosZip.read(channel) { members, opener ->
-                    val byPath = members.filterNot { it.directory }.associateBy { it.name.replace('\\', '/').lowercase(Locale.ROOT) }
-                    DosClickteamLaunch.launch(object : DosClickteamLaunch.Files {
-                        override fun exists(path: String) = path.lowercase(Locale.ROOT) in byPath
-                        override fun read(path: String) = open(path)?.use { input -> input.readBytes() }
-                        override fun open(path: String) = byPath[path.lowercase(Locale.ROOT)]?.let(opener::open)
-                    }, installed.entries)
-                }
-            }
-        }
-
     /**
      * Writes every file [installer] installs to the ZIP [target], under its path, in the installer's
      * order, with [comment] as its comment. Each file is checked as it is read (its size and its stream's own check).
